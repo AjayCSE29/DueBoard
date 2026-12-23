@@ -1,6 +1,6 @@
 # DueBoard — Product Specification
 
-**Version:** 0.2 (Phase 2)
+**Version:** 0.3 (Phase 3)
 **Status:** Approved planning baseline; no application behavior is implemented yet.
 **Source of truth for scope:** this document and [`ROADMAP.md`](ROADMAP.md).
 
@@ -199,6 +199,8 @@ Requirement IDs are stable and referenced by the roadmap and tests. Priority: **
 | AI-07 | P1 | Maintain an evaluation dataset and regression tests for structured outputs. |
 
 ## 6. UX requirements
+
+**Phase 3 implementation:** The responsive authenticated shell, desktop/mobile navigation, design-system components, sign-in, workspace selection/creation, role-aware settings/member management, and backend-pending product screens are implemented. Financial screens contain no fabricated data. Demo entry remains unavailable pending the backend boundary.
 
 ### Screens
 

@@ -1,7 +1,7 @@
 # DueBoard — Development Environment
 
-**Version:** 0.3 (Phase 2)
-**Status:** Database schema, RLS, Supabase token verification, workspace identity endpoints, demo seed, and audit/outbox helpers are implemented. Financial/product APIs are not present yet.
+**Version:** 0.4 (Phase 3)
+**Status:** The authenticated React shell, design system, routes, sign-in, workspace selection/creation, role-aware settings/member management, and Playwright browser tests are implemented. Financial APIs and safe public demo authorization are not present yet.
 
 ## 1. Verified workstation baseline
 
@@ -63,8 +63,13 @@ uv run uvicorn app.main:app --reload --port 8000
 ```bash
 cd frontend
 npm ci
+npx playwright install chromium   # only needed for browser tests
 npm run dev
 ```
+
+Public frontend configuration is required: `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and
+`VITE_SUPABASE_ANON_KEY`. Missing configuration shows a configuration-required screen; no fake
+login is possible. Supabase must be configured with asymmetric signing for the backend verifier.
 
 ### Endpoints
 
@@ -109,7 +114,7 @@ Remove the container and its volume to re-run the init script from scratch.
 
 ## 5. Environment variables
 
-See [`.env.example`](../.env.example). Phase 1 uses:
+See [`.env.example`](../.env.example). Current variables include:
 
 | Variable | Purpose |
 |---|---|
@@ -132,7 +137,7 @@ Identity is verified with ES256/RS256 Supabase access tokens. The service-role k
 request authorization. No live Supabase project is configured in the current workspace, so local
 and CI authentication tests use generated keys and mocked JWKS responses.
 
-`.env` is ignored. `VITE_*` values are public by definition; never put a service-role or AI key there. Supabase and AI placeholders remain for later phases and are not read by Phase 1 code except through future configuration.
+`.env` is ignored. `VITE_*` values are public by definition; never put a service-role or AI key there. The frontend reads only `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY`; template placeholder values are rejected as missing configuration.
 
 ## 6. Commands
 
@@ -164,7 +169,13 @@ npm run lint
 npm run type-check
 npm run test
 npm run build
+npm run test:e2e
 ```
+
+`test:e2e` starts Vite on port 4329 and installs no production credentials. It uses a test-only
+Supabase-compatible session seeded in browser storage and a same-origin mocked identity API because
+no live Supabase project is available in this workspace. It is not a production authentication
+bypass.
 
 ### Single verification entry point
 
@@ -178,7 +189,7 @@ The script requires:
 - a reachable PostgreSQL database with both `DATABASE_URL` (app role) and `MIGRATION_DATABASE_URL` (migrator role) configured, normally from `.env`;
 - no live AI or Supabase credentials.
 
-It runs a frozen backend install, Alembic upgrade + drift check, Ruff, strict mypy, pytest (including owner-only membership, RLS, and API integration tests as `dueboard_app`), then a clean frontend install and checks. It fails immediately and does not silently skip database checks. It applies migrations to the configured development database.
+It runs a frozen backend install, Alembic upgrade + drift check, Ruff, strict mypy, pytest (including owner-only membership, RLS, and API integration tests as `dueboard_app`), then a clean frontend install, lint/type/tests/build, and Playwright browser tests. Playwright Chromium must be installed. It fails immediately and does not silently skip database checks. It applies migrations to the configured development database.
 
 ## 7. Money formatting boundary
 
@@ -188,10 +199,10 @@ Authoritative money is integer paise. The frontend utility `frontend/src/lib/mon
 
 `.github/workflows/ci.yml` runs on pushes to `main`/`phase-*/**` and on pull requests:
 
-- **Frontend:** Node 24, `npm ci`, Prettier check, ESLint, TypeScript, Vitest, production build.
+- **Frontend:** Node 24, `npm ci`, Prettier check, ESLint, TypeScript, Vitest, production build, Playwright Chromium install, and browser tests.
 - **Backend:** Python 3.13, frozen uv sync, PostgreSQL 16 service, local role bootstrap, Ruff format/lint, strict mypy, Alembic upgrade + drift check, pytest with RLS/API integration tests as `dueboard_app`.
 
-CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. Phase 1, Phase 2, and the owner-only membership authorization fix push/PR runs passed; the fix backend job ran migrations through `0003`, drift check, and all tests against PostgreSQL 16.
+CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. Phase 1, Phase 2, and the owner-only membership authorization fix push/PR runs passed. Phase 3 adds Playwright browser tests to the frontend CI job; its results are recorded in the roadmap after the branch run.
 
 ## 9. Troubleshooting
 
@@ -208,6 +219,9 @@ CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase
 | `new row violates row-level security` on workspace creation | The creator membership may be missing; use the workspace service and current-user context |
 | `MIGRATION_DATABASE_URL` errors | Migrations and seed deliberately use `dueboard_migrator`, never the app role |
 | Frontend cannot load | Node 20+ required; use `npm ci` rather than `npm install` for reproducibility |
+| Browser tests cannot launch | Run `npx playwright install chromium` in `frontend/` |
+| Config screen appears | Set `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` and restart Vite |
+| Demo entry unavailable | Intended: the backend has no safe public demo authorization boundary |
 
 ## 10. Demo seed/reset
 
@@ -220,8 +234,9 @@ uv run python -m app.db.seed --reset  # recreate only the demo workspace
 ```
 
 The command refuses to run when `ENVIRONMENT=production` and requires `MIGRATION_DATABASE_URL`.
-RLS intentionally hides demo rows from ordinary app-role access; public demo authorization will be
-a separate boundary in the frontend phase. Do not expose demo data through the normal tenant path.
+RLS intentionally hides demo rows from ordinary app-role access. Public demo authorization requires a
+dedicated backend boundary that does not exist yet; the frontend therefore shows an honest
+demo-unavailable state and must not bypass RLS or seed a fake session.
 
 ## 11. Developer security practices
 

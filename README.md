@@ -8,8 +8,8 @@ DueBoard is a fee-operations and payment-reconciliation workspace for independen
 
 DueBoard records obligations, imports bank/UPI statement CSVs, proposes evidence-backed matches, and asks a human to confirm every payment. It does **not** process payments, hold funds, collect banking credentials, or treat an AI suggestion as financial truth.
 
-> **Project status: Phase 2 — database, authentication, and tenant isolation.**
-> The workspace schema, tenant-aware constraints, derived settlement view, RLS, Supabase JWKS verification, role-based workspace authorization, identity endpoints, synthetic demo seed, and audit/outbox helpers are implemented and verified locally and in CI. Financial workflows and product screens are not implemented yet. Live Supabase JWKS verification was not possible because no project credentials are configured. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for evidence and phase gates.
+> **Project status: Phase 3 — frontend design system and application shell.**
+> The responsive authenticated shell, exact desktop/mobile navigation, sign-in, workspace selection and creation, role-aware settings/member management, shared design system, and honest backend-pending states are implemented and verified with unit and real-browser tests. Financial workflows remain blocked by missing backend APIs. Public synthetic demo entry remains blocked because the backend has no safe demo authorization boundary. Live Supabase verification was not possible because no project credentials are configured. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Product thesis
 
@@ -19,23 +19,24 @@ The product wedge is reconciliation: import a messy statement, surface plausible
 
 ## Implemented foundation
 
-- **Frontend:** React 19, strict TypeScript, Vite, Tailwind CSS 4 via `@tailwindcss/vite`, ESLint flat config, Prettier, Vitest, Recharts, Lucide React. A minimal boot screen and tested integer-paise formatter exist; product screens are Phase 3.
+- **Frontend:** React 19, strict TypeScript, Vite, Tailwind CSS 4, React Router, TanStack Query, Supabase JS, React Hook Form + Zod, Vitest, Playwright, Lucide React. The application shell and shared design system are implemented; Recharts remains available for later reports.
 - **Backend:** Python 3.13 via uv, FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2, Alembic, Psycopg 3, HTTPX, PyJWT with `cryptography`.
 - **Database:** PostgreSQL 16 with 16 workspace-scoped business tables, composite workspace foreign keys, explicit constraints/indexes, and migrations `0002_identity_schema` and `0003_owner_membership`.
 - **Financial model:** integer paise only; obligation lifecycle (`active`, `waived`, `cancelled`) is stored, while settlement (`pending`, `partially_paid`, `paid`) is derived from posted allocations in `fee_obligation_balances`.
 - **Tenant security:** RLS on every business table, transaction-local user/workspace context, `dueboard_app` non-owner role with `NOBYPASSRLS`, append-only audit permissions, and owner-only membership writes.
 - **Identity and roles:** ES256/RS256 Supabase access-token verification via JWKS. Owner alone manages settings and members; admin/tutor manage business resources; admin can read audit and the member list; viewer is read-only.
 - **Endpoints:** `GET /health/live`, `GET /health/ready`, `GET /api/v1/me`, `GET /api/v1/me/workspaces`, `GET /api/v1/workspaces/{id}`, `POST /api/v1/workspaces`, and `/api/v1/workspaces/{id}/members` (`GET` owner/admin; `POST`/`PATCH`/`DELETE` owner only).
-- **Demo:** deterministic synthetic `demo.v1` workspace with students, fee structures, obligations, statement import, transactions, and a candidate. It is reset-only and hidden from ordinary tenant access.
-- **CI:** frontend and backend checks, clean database migration, and tests using the real app role.
+- **Demo:** deterministic synthetic `demo.v1` workspace exists in the seed, but the frontend cannot expose it safely because the backend hides demo rows from ordinary app-role access and has no public demo authorization API. The sign-in screen states this limitation honestly.
+- **Application shell:** exact desktop navigation (Overview, Students, Fee Ledger, Reconciliation, Reminders, Reports, Settings) and four mobile destinations (Overview, Students, Reconcile, More). Settings includes real workspace identity, owner/admin member visibility, and owner-only member add/update/remove.
+- **CI:** frontend lint/typecheck/unit/build and Playwright browser tests, plus backend checks, clean migrations, and tests using the real app role.
 
-No student, fee, payment, import, reconciliation, receipt, reminder, or AI API exists yet. Tables are in place; workflows are not. Membership management exists within the identity boundary.
+No student, fee, payment, import, reconciliation, receipt, reminder, report, or AI API exists yet. Those screens are clearly marked as backend-pending and show no fabricated financial data. Membership management exists within the identity boundary.
 
 ## Repository layout
 
 ```
 DueBoard/
-  frontend/                     React 19 + Vite foundation
+  frontend/                     React 19 + Vite shell, routes, design system, auth, Playwright tests
   backend/
     app/
       api/                      health and versioned identity routes
@@ -48,7 +49,7 @@ DueBoard/
   compose.yaml                  PostgreSQL 16 and local roles
   infra/postgres/init/          development role bootstrap
   scripts/check.sh              full local verification
-  docs/                         product, architecture, security, testing, roadmap, ADRs
+  docs/                         product, architecture, security, testing, roadmap, ADRs, Phase 3 evidence
   .github/workflows/ci.yml      GitHub Actions
   AGENTS.md                     permanent engineering instructions
 ```
@@ -70,8 +71,13 @@ uv run uvicorn app.main:app --reload --port 8000
 
 cd ../frontend
 npm ci
+npx playwright install chromium   # browser verification only
 npm run dev
 ```
+
+Set the public frontend variables from `.env.example`: `VITE_API_BASE_URL`,
+`VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY`. Missing or invalid configuration produces a
+configuration-required screen; it never fabricates a login.
 
 Check the foundation:
 
@@ -82,11 +88,13 @@ curl -i http://localhost:8000/health/ready
 
 Authentication requires a Supabase project with asymmetric signing enabled. Configure `SUPABASE_URL`; the issuer and JWKS URL are derived and validated. Without a project, the auth endpoints return `503 auth_unavailable`; health endpoints remain up.
 
-Run every check (requires PostgreSQL and both database URLs):
+Run every check (requires PostgreSQL, both database URLs, and Playwright Chromium):
 
 ```bash
 ./scripts/check.sh
 ```
+
+Browser evidence is in [`docs/evidence/phase3/`](docs/evidence/phase3/README.md).
 
 ## Money
 
@@ -115,7 +123,10 @@ The MVP deployment target is Vercel (frontend), Railway (API and worker), and Su
 - Live Supabase JWKS verification has not been executed; tests use generated keys and mocked JWKS.
 - A Supabase project using only legacy HS256 signing cannot use this JWKS-only verifier; enable asymmetric signing.
 - Owner-only member add/update/remove is implemented; admin has read-only member visibility. A direct owner-role SQL client could still remove the final owner because the last-owner guard is service-level.
-- No financial/product API, worker consumer, upload path, or frontend product screens exist yet.
+- Financial/product screens are shells awaiting backend APIs; no totals, students, payments, reconciliation results, or reports are fabricated.
+- Public demo entry is not implemented because no safe backend demo authorization boundary exists.
+- Phase 3 browser tests use a test-only Supabase-compatible session and intercepted same-origin API; they do not verify live Supabase issuance or a live backend.
+- The production build warns that the main JavaScript chunk exceeds 500 kB; route-level code splitting is a follow-up.
 - No rate limiting or application-level quotas are implemented in this phase.
 
 ## Secrets

@@ -1,7 +1,7 @@
 # DueBoard — Security and Privacy
 
-**Version:** 0.2 (Phase 2)
-**Status:** Authentication, workspace authorization, RLS, tenant-aware constraints, append-only audit permissions, and context-safety helpers are implemented and tested against PostgreSQL 16. Live Supabase JWKS verification has not been performed because no project was configured. Financial workflows and uploads remain later phases.
+**Version:** 0.3 (Phase 3)
+**Status:** Backend authentication/RLS/audit controls remain implemented and tested. The frontend now uses a public Supabase anon configuration, server-derived role visibility, a typed API client, and honest configuration/session-expiry states. Live Supabase JWKS and browser sign-in verification remain unavailable because no project credentials exist. Demo entry is blocked by the missing safe backend demo boundary. Financial workflows and uploads remain later phases.
 
 ## 1. Security objectives
 
@@ -65,6 +65,8 @@
 - Token failures return `401 unauthorized`. JWKS timeout/malformed/unavailable responses return `503 auth_unavailable` without provider details. Endpoints receive only `AuthenticatedUser(user_id)`.
 - JWKS requests use a bounded timeout, do not follow redirects, and never target an origin other than the configured project.
 - The service-role key is never used to authenticate users or authorize workspace requests.
+- The frontend uses only `VITE_SUPABASE_URL` and the public anon key. Missing configuration renders a configuration-required screen; there is no fake login or client-side authorization bypass.
+- The frontend never derives a role from a URL/body or stored workspace ID; it uses the role returned by the backend workspace response. Role visibility is convenience only, and the API/RLS remain authoritative.
 - No live Supabase project was available. The verifier is covered by generated ES256/RS256 keys and a mocked JWKS; live verification remains an explicit gap.
 
 ## 6. Authorization and tenant isolation (implemented)
@@ -202,5 +204,7 @@ Phase 2 authorization review added explicit tests for owner-only membership writ
 - PQC audit checkpoints are a Phase 10 experiment and do not make the application “quantum-safe.”
 - Backup/restore and retention policies must be implemented and tested before real production data.
 - `anon`/`authenticated` revocation is conditional on those roles existing; local verification had no such roles.
+- Public demo entry is not implemented. The seeded demo workspace is hidden from the app role and the frontend does not bypass RLS; a dedicated demo authorization boundary is required before enabling it.
+- Playwright browser tests use a test-only Supabase-compatible session and intercepted API because no live Supabase project exists. This is not a production bypass and does not verify live token issuance.
 
 Do not claim a control exists until it is implemented and its test is observed passing.

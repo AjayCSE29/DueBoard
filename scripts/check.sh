@@ -66,5 +66,13 @@ npm run test
 echo "==> Frontend: production build"
 npm run build
 
+echo "==> Frontend: browser tests"
+if ! npx playwright --version >/dev/null 2>&1; then
+  echo "ERROR: Playwright is not installed in the frontend workspace." >&2
+  exit 1
+fi
+npx playwright install chromium >/dev/null
+npm run test:e2e
+
 echo
 echo "All checks passed."
