@@ -149,6 +149,7 @@ Rules:
 - `auth/` verifies Supabase ES256/RS256 access tokens with cached JWKS, required claims, subject UUID validation, and bounded refresh/timeout. Identity endpoints receive only a verified user UUID.
 - `domain/identity/` resolves memberships and capabilities and implements `/api/v1/me`, `/me/workspaces`, workspace access, atomic workspace creation with the creator's owner membership, and owner-only membership add/update/remove. Admins can read the member list but cannot mutate it.
 - Migration `0002_identity_schema` creates all 16 tables, composite workspace foreign keys, the derived settlement view, RLS on every table, append-only audit permissions, and explicit app-role grants.
+- Migration `0004_demo_authorization` adds the ADR 0019 database boundary: immutable `demo.v1` template, demo session/rate tables, four dedicated roles, fixed-search-path `SECURITY DEFINER` functions, demo-only RLS policies, and explicit grants. No demo HTTP route, middleware, cleanup worker, frontend mode, or public enablement exists. `DEMO_ENABLED` remains false by absence of any enabled runtime path.
 - Demo seed/reset and audit/outbox helpers exist. No financial/product API or AI/notification workflow exists yet.
 
 ### 4.1 Layers
@@ -190,10 +191,33 @@ workspace IDs never grant access. API authorization is authoritative; RLS is def
 ### 4.3 Database access and RLS (implemented)
 
 - The API connects as `dueboard_app`: non-owner, `NOBYPASSRLS`, no schema creation, and no delete privileges except owner-policy DELETE on `workspace_members` (migration `0003_owner_membership`). Every request transaction sets `app.current_user_id` and `app.current_workspace_id` with transaction-local `set_config`.
-- RLS is enabled on all 16 business tables. Tenant reads require the current workspace and membership. Business writes require `owner`, `admin`, or `tutor`; workspace/member writes require `owner`. Admins may read the member list but have no membership write policy. Demo workspaces are excluded by membership helpers.
+- RLS is enabled on all 16 business tables and the three demo authorization tables. Tenant reads require the current workspace and membership. Business writes require `owner`, `admin`, or `tutor`; workspace/member writes require `owner`. Admins may read the member list but have no membership write policy. Demo workspaces are excluded by membership helpers.
 - Membership recursion is avoided with a self-membership policy and fixed-search-path `SECURITY DEFINER` helpers; see ADR 0014.
 - Migration `0003_owner_membership` removes admin membership write policies, adds owner-only insert/update/delete policies, and grants DELETE on `workspace_members` to the app role. Migrations and seeding use `dueboard_migrator`. The Supabase service-role key is server-only and never used for ordinary request scoping.
 - The worker role is not implemented yet; the outbox table and helper exist, but no consumer runs in Phase 2.
+
+**Demo authorization database path (implemented, public demo disabled):**
+
+```
+dueboard_app
+  -> app.create_demo_session(token_hash, expires_at, ip_hash, seed_version, limits...)
+       -> advisory issuance lock and durable per-IP/daily/active checks
+       -> app.clone_demo_workspace(seed_version)       [owner: dueboard_demo_provisioner]
+       -> app.is_demo_workspace(workspace_id)          [owner: dueboard_migrator]
+       -> insert demo_sessions + demo_issuance_events [owner: dueboard_demo_session]
+
+dueboard_app
+  -> app.resolve_demo_session / revoke_demo_session / is_active_demo_session
+
+dueboard_demo_cleanup_executor
+  -> app.cleanup_demo_sessions                       [owner: dueboard_demo_cleanup]
+```
+
+The outer issuance function is the only path that can clone. `dueboard_app` has no EXECUTE on the clone or cleanup functions and no table grants on demo session/template tables. The cleanup executor has no table grants and only cleanup-function EXECUTE. The NOLOGIN owners cannot log in; `dueboard_migrator` holds a `SET`-only, non-inheriting membership used solely to assign function ownership during migrations.
+
+Demo tenant reads require transaction-local `app.current_demo_session_id`, `app.current_demo_workspace_id`, and `app.current_demo_token_hash`. Additive RLS policies call `app.is_active_demo_session`, which verifies the stored token hash, active status, expiry, session/workspace binding, and actual `workspaces.is_demo = true`. Forged, missing, expired, revoked, or cross-workspace context returns no rows. No policy queries `demo_sessions` recursively.
+
+Cloned rows are ordinary tenant rows under a fresh demo workspace, so existing composite foreign keys and constraints remain authoritative. Cleanup deletes only expired/revoked sessions' synthetic workspaces and refuses a session bound to a non-demo workspace.
 
 ### 4.4 Financial state machine
 

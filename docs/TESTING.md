@@ -34,7 +34,7 @@
 - **E2E:** seeded local stack with synthetic data; demo workspace and a second workspace for isolation tests.
 - **AI:** recorded/mocked provider responses. A separate, explicitly manual evaluation may call the real provider during development, but CI does not.
 
-Phase 1 tests do not require a database for liveness, error, request-ID, CORS, or configuration behavior. Phase 2 integration tests require both `DATABASE_URL` (the real `dueboard_app` role) and `MIGRATION_DATABASE_URL` (the migrator). They fail with a clear message if the schema is not migrated, and `scripts/check.sh` requires both URLs so the full-database path is not silently skipped.
+Phase 1 tests do not require a database for liveness, error, request-ID, CORS, or configuration behavior. Phase 2 integration tests require `DATABASE_URL` (the real `dueboard_app` role) and `MIGRATION_DATABASE_URL` (the migrator). Phase 3A adversarial tests also require `DEMO_CLEANUP_DATABASE_URL` (the real cleanup executor role). They fail with a clear message if the schema is not migrated, and `scripts/check.sh` requires all three URLs so the full-database and cleanup-role paths are not silently skipped.
 
 RLS tests intentionally run as `dueboard_app`, never as the migrator or a superuser. They create two independent workspaces with separate users. JWKS tests use generated ES256/RS256 keys and a mocked HTTP transport; no live Supabase request is made.
 
@@ -202,10 +202,12 @@ A change is mergeable only when:
 | PostgreSQL roles | Complete locally | `dueboard_app` non-owner/`NOBYPASSRLS`; migrator non-bypass |
 | Alembic schema | Complete locally | `0002_identity_schema` clean upgrade, downgrade to base, re-upgrade |
 | Schema constraints | Complete | 9 tests covering money, statuses, uniqueness, periods, cross-tenant FKs |
-| RLS isolation | Complete locally | 79 tests as `dueboard_app` across all 16 tables |
+| RLS isolation | Complete locally | 79 tests as `dueboard_app` across all 16 business tables |
+| Demo authorization database | Complete locally | 23 adversarial PostgreSQL tests across real app/cleanup/migrator roles; function-owner and grant catalog checks |
 | JWT security | Complete (mocked) | 23 tests: ES256/RS256 and negative/rotation/cache cases |
 | Identity API | Complete locally | 15 tests: auth, isolation, workspace creation, owner-only member mutations, role matrix, last-owner guard |
 | Demo seed | Complete locally | 6 tests: idempotency, reset scope, production refusal, synthetic data |
+| Demo DB migration | Complete locally and in a fresh PG16 cluster | `0004` upgrade, downgrade to `0003`, re-upgrade, `alembic check`; role bootstrap applied by a fresh container |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
 | CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
@@ -240,6 +242,35 @@ PostgreSQL 16.16 was started with Podman using the committed image/init configur
 Known test warning: Starlette's `TestClient` emits a deprecation warning about `httpx` versus `httpx2`. It is third-party and does not fail the suite.
 
 CI: the original Phase 2 push/PR workflows and the authorization-fix push/PR workflows all passed. The fix run applied migrations through `0003_owner_membership`, ran `alembic check`, and executed all 159 tests against PostgreSQL 16. The Phase 3 push and PR workflows also passed, including Playwright browser tests (frontend job ~1m8s).
+
+### Phase 3A demo authorization database (23 December 2026)
+
+Observed locally:
+
+```text
+uv run alembic upgrade head          0004_demo_authorization
+uv run alembic check                 No new upgrade operations detected
+downgrade 0003 / upgrade head        passed; clean re-upgrade
+fresh PostgreSQL 16 + role bootstrap + migrations passed
+uv run ruff format --check .         passed
+uv run ruff check .                  passed
+uv run mypy app                      passed (55 source files)
+uv run pytest -q                     182 passed, 1 third-party warning
+```
+
+The 23 new tests run against actual PostgreSQL roles, not mocked functions. They cover:
+
+- direct `dueboard_app` SELECT/INSERT/UPDATE/DELETE denial on all three demo tables;
+- `SET ROLE` denial from app and cleanup executor to every NOLOGIN owner;
+- cleanup executor having no direct table grants and only cleanup-function EXECUTE;
+- app EXECUTE on approved session functions but not clone or cleanup;
+- provisioner denial on real tenant reads, writes, and non-demo workspace insertion;
+- active/expired/revoked/mismatched/forged/real-workspace session rejection;
+- clone and session-insert rollback leaving no partial workspace, session, or rate rows;
+- cleanup deleting only expired/revoked synthetic workspaces and refusing a real-workspace-bound session;
+- function ownership, `search_path`, SECURITY DEFINER, PUBLIC EXECUTE denial, role attributes, memberships, RLS enablement, non-recursive policies, and table grants matching the ADR.
+
+`DEMO_ENABLED` is still false. No demo HTTP endpoint, middleware, worker, frontend mode, or public entry was added. ADR 0019 remains **Proposed** and Phase 3 remains **In progress**.
 
 ### Phase 3 execution (23 December 2026)
 

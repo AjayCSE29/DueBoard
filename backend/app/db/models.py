@@ -2,6 +2,7 @@
 
 from app.domain.ai.models import AgentRun
 from app.domain.audit.models import AuditEvent
+from app.domain.demo.models import DemoIssuanceEvent, DemoSession, DemoTemplateVersion
 from app.domain.fees.models import FeeObligation, FeeStructure
 from app.domain.idempotency.models import IdempotencyKey
 from app.domain.identity.models import Workspace, WorkspaceMember
@@ -15,6 +16,9 @@ from app.domain.students.models import Student
 __all__ = [
     "AgentRun",
     "AuditEvent",
+    "DemoIssuanceEvent",
+    "DemoSession",
+    "DemoTemplateVersion",
     "FeeObligation",
     "FeeStructure",
     "IdempotencyKey",

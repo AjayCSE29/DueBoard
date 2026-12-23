@@ -58,6 +58,18 @@ def integration_settings() -> Settings:
 
 
 @pytest.fixture(scope="session")
+def cleanup_executor_engine(integration_settings: Settings) -> Iterator[Engine]:
+    url = integration_settings.demo_cleanup_database_url
+    if not url:
+        pytest.skip("DEMO_CLEANUP_DATABASE_URL is required for demo cleanup executor tests.")
+    engine = create_engine(url, pool_size=1, max_overflow=0, pool_pre_ping=True)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture(scope="session")
 def migrator_engine(integration_settings: Settings) -> Iterator[Engine]:
     engine = create_engine(integration_settings.migration_database_url or "")
     try:

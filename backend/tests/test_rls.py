@@ -524,14 +524,23 @@ def test_rls_is_enabled_and_policies_exist(migrator_engine: Engine) -> None:
             ).all()
         )
 
-    assert len(rls) == 16
+    demo_tables = (
+        "demo_template_versions",
+        "demo_sessions",
+        "demo_issuance_events",
+    )
+    assert len(rls) == 19
     assert all(rls.values())
+    assert all(rls[table] for table in demo_tables)
     for table in ALL_TENANT_TABLES:
         if table not in {"workspaces", "workspace_members"}:
             assert f"{table}_select" in policy_names
             assert f"{table}_insert" in policy_names
     assert "workspaces_select" in policy_names
     assert "workspace_members_select_self" in policy_names
+    assert "demo_sessions_session_select" in policy_names
+    assert "demo_sessions_cleanup_delete" in policy_names
+    assert "demo_template_versions_provisioner_select" in policy_names
     for table, owner in owners.items():
         if table != "alembic_version":
             assert owner == "dueboard_migrator", table
