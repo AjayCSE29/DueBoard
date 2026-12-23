@@ -94,7 +94,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 ## Phase 2 — Database and identity
 
-**Status:** Complete locally and in CI for the base Phase 2 scope. A post-merge authorization correction adds owner-only membership mutations (`0003_owner_membership`); its final CI result is recorded below. Live Supabase JWKS verification remains an explicit limitation.
+**Status:** Complete locally and in CI, including the post-merge owner-only membership authorization correction (`0003_owner_membership`). Live Supabase JWKS verification remains an explicit limitation.
 **Goal:** Workspace-scoped, authenticated, tenant-isolated persistence.
 
 ### Work completed
@@ -132,7 +132,8 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 - 159 backend tests passed locally; 79 RLS tests always use `dueboard_app`.
 - Role introspection: app role is non-owner, `rolbypassrls = false`, no schema-create/DELETE/audit-UPDATE/TRUNCATE privileges.
 - JWT: 23 tests cover ES256/RS256 and all required negative cases using generated keys and mocked JWKS.
-- CI passed on the Phase 2 branch and pull request: [run 51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688). Frontend and backend jobs passed; backend ran migration, drift check, and the full suite against PostgreSQL 16.
+- Base Phase 2 CI passed: [run 51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688).
+- Authorization-fix CI passed: [run 51299236176](https://github.com/AjayCSE29/DueBoard/actions/runs/51299236176) (push) and [run 51299256795](https://github.com/AjayCSE29/DueBoard/actions/runs/51299256795) (PR). Backend ran migrations through `0003`, drift check, and all 159 tests against PostgreSQL 16.
 
 ## Phase 3 — Frontend
 

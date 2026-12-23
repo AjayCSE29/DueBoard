@@ -208,7 +208,7 @@ A change is mergeable only when:
 | Demo seed | Complete locally | 6 tests: idempotency, reset scope, production refusal, synthetic data |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
-| CI | Pending final fix run | Base Phase 2 passed in [run 51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688); authorization-fix CI pending |
+| CI | Complete | Base Phase 2 [51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688); authorization fix [51299236176](https://github.com/AjayCSE29/DueBoard/actions/runs/51299236176) and PR [51299256795](https://github.com/AjayCSE29/DueBoard/actions/runs/51299256795) |
 | Financial workflows | Deferred to Phases 4–8 | — |
 | E2E | Deferred to Phase 5/8 | — |
 | AI evaluation | Deferred to Phase 6 | — |
@@ -236,6 +236,6 @@ PostgreSQL 16.16 was started with Podman using the committed image/init configur
 
 Known test warning: Starlette's `TestClient` emits a deprecation warning about `httpx` versus `httpx2`. It is third-party and does not fail the suite.
 
-CI: the original Phase 2 push and pull-request workflows both passed. The post-merge authorization fix adds `0003_owner_membership`; its final CI run must be green before the follow-up PR is mergeable.
+CI: the original Phase 2 push/PR workflows and the authorization-fix push/PR workflows all passed. The fix run applied migrations through `0003_owner_membership`, ran `alembic check`, and executed all 159 tests against PostgreSQL 16. The follow-up PR check is the merge gate.
 
 Update this table and the CI row only with observed command output or CI run links.

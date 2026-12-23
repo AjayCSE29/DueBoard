@@ -191,7 +191,7 @@ Authoritative money is integer paise. The frontend utility `frontend/src/lib/mon
 - **Frontend:** Node 24, `npm ci`, Prettier check, ESLint, TypeScript, Vitest, production build.
 - **Backend:** Python 3.13, frozen uv sync, PostgreSQL 16 service, local role bootstrap, Ruff format/lint, strict mypy, Alembic upgrade + drift check, pytest with RLS/API integration tests as `dueboard_app`.
 
-CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. Phase 1 and Phase 2 push/PR runs both passed; the Phase 2 backend job ran the migration, drift check, and the full test suite against PostgreSQL 16.
+CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. Phase 1, Phase 2, and the owner-only membership authorization fix push/PR runs passed; the fix backend job ran migrations through `0003`, drift check, and all tests against PostgreSQL 16.
 
 ## 9. Troubleshooting
 
