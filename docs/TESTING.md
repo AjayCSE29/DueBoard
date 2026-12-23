@@ -1,7 +1,7 @@
 # DueBoard — Testing Strategy
 
-**Version:** 0.9 (Phase 4F)
-**Status:** Backend identity/RLS/security, demo lifecycle, student management API, the student management frontend, the fee-structure management API, fee-obligation materialization, and read-only fee-obligation ledger APIs are implemented and executed locally. Payments, imports, reconciliation, reports, obligation lifecycle mutations, historical backfill, and the remaining frontend financial screens remain later milestones. Live Supabase verification was not possible.
+**Version:** 1.0 (Phase 4G)
+**Status:** Backend identity/RLS/security, demo lifecycle, student management API, the student management frontend, the fee-structure management API, fee-obligation materialization, read-only fee-obligation ledger APIs, and waiver/cancellation lifecycle actions are implemented and executed locally. Payments, imports, reconciliation, reports, allocation reversals, historical backfill, and the remaining frontend financial screens remain later milestones. Live Supabase verification was not possible.
 
 ## 1. Principles
 
@@ -218,6 +218,7 @@ A change is mergeable only when:
 | Fee obligation materialization | Complete locally | 58 tests: 32 pure period-calculation cases plus 26 PostgreSQL service/API/RLS/concurrency cases covering calendar months/quarters, leap years, partial periods, horizon, due dates, custom/inactive skips, retries, amount/waived/cancelled preservation, cadence-change overlaps, reactivation boundaries/timezone, audit privacy/rollback, roles, forged input, invalid timezone, direct `dueboard_app` RLS and `NOBYPASSRLS` |
 | Obligation ledger read API | Complete locally | 12 PostgreSQL API/RLS tests: empty workspace, multi-student structured/ad-hoc data, all five settlement states with real posted allocations, exact paise, list/detail/view agreement, filters, due boundaries, pagination/offset overflow, stable ordering, archived visibility, 404s, all roles, unauth/demo rejection, forged workspace query parameters, and `dueboard_app` RLS/`NOBYPASSRLS` |
 | Phase 4F materialization hardening | Complete locally | 12 tests: 5 pure partial-period explanations plus 7 service/API cases for partial start/end/combined reasons, no audit on skips, explicit `clock_timestamp()` activation capture, sequence-over-timestamp ordering, and workspace-local midnight conversion |
+| Obligation lifecycle actions | Complete locally | 35 PostgreSQL service/API/RLS/concurrency tests: waiver and cancellation, reason validation/trimming/persistence, fully paid and posted-allocation restrictions, reversed allocations, terminal conflicts, repeated-action idempotency, audit privacy/rollback, concurrent same/opposite transitions, all roles, unauth/demo rejection, foreign/forged access denial, `dueboard_app` RLS/`NOBYPASSRLS` |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
 | CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
@@ -372,6 +373,32 @@ Phase 4B adds student contracts, React Query hooks, form/dialog components and a
 - Playwright list/search, filters, create, edit/clear, details, archive/restore, viewer, API failure retry, demo isolation and 360/390/desktop overflow checks.
 
 Evidence: `docs/evidence/phase4b/`. Phase 4 remains in progress; fee/payment/reconciliation/report workflows remain deferred.
+
+### Phase 4G obligation lifecycle actions (23 December 2026)
+
+Observed locally:
+
+```text
+backend pytest -q                    436 passed, 1 third-party warning
+backend Ruff format/lint             passed
+backend mypy app                     passed (74 source files)
+alembic check                        no drift
+```
+
+Phase 4G adds 35 PostgreSQL service/API/RLS/concurrency tests covering:
+
+- waiving active pending and partially paid obligations, including persisted trimmed reasons and unchanged posted allocations;
+- rejecting waiver of fully paid obligations;
+- cancelling active obligations without posted allocations while preserving the reason in audit;
+- rejecting cancellation with posted allocations and allowing cancellation after allocations are reversed;
+- preserving allocations and view-derived `paid_paise`/`outstanding_paise`/`settlement_status`;
+- terminal-state conflicts (`waive-after-cancel`, `cancel-after-waive`), repeated-action idempotency, no reason overwrite, and no duplicate audit;
+- concurrent same-action and opposite-action requests serialized by the obligation row lock;
+- audit failure rolling back both lifecycle updates;
+- reason validation/trimming for both actions, all four role outcomes, unauthenticated/demo rejection, foreign workspace/obligation denial, forged body workspace rejection, direct `dueboard_app` RLS with missing/foreign context, `NOBYPASSRLS` and non-superuser checks;
+- no reactivation route exposed.
+
+No migration was added; the existing `fee_obligations` columns, constraints, `fee_obligation_balances` view, indexes, and grants are used unchanged. ADR 0013 settlement semantics are unchanged.
 
 ### Phase 4F obligation ledger and materialization hardening (23 December 2026)
 

@@ -1,7 +1,7 @@
 # DueBoard — Data Model
 
-**Version:** 0.6 (Phase 4F implemented)
-**Status:** Implemented by Alembic revisions through `0005_demo_session_hardening` and verified against PostgreSQL 16. Settlement is derived; see ADR 0013. RLS and composite tenant foreign keys are in place. Phases 4C–4F use the existing fee schema without a new migration.
+**Version:** 0.7 (Phase 4G implemented)
+**Status:** Implemented by Alembic revisions through `0005_demo_session_hardening` and verified against PostgreSQL 16. Settlement is derived; see ADR 0013. RLS and composite tenant foreign keys are in place. Phases 4C–4G use the existing fee schema without a new migration.
 
 ## 1. Conventions
 
@@ -164,6 +164,25 @@ Phase 4F exposes read-only obligation list/detail queries over the existing `fee
 - Pagination is bounded, offset-validated, and ordered by `due_date`, `period_start`, `obligation_id`.
 - Because the view is `security_invoker = true`, base-table and student RLS apply to the runtime `dueboard_app` role. There is no settlement cache or duplicate stored status.
 - Existing indexes support workspace/due/lifecycle, workspace/student/due, the structured/ad-hoc uniqueness rules, and allocation-by-obligation/status reads. No migration was added for Phase 4F.
+
+### 3.5.3 Fee-obligation lifecycle actions
+
+Phase 4G adds explicit human lifecycle endpoints for fee obligations:
+
+- `POST /api/v1/workspaces/{workspace_id}/fee-obligations/{obligation_id}/waive` (`active → waived`)
+- `POST /api/v1/workspaces/{workspace_id}/fee-obligations/{obligation_id}/cancel` (`active → cancelled`)
+
+Rules:
+
+- The obligation row is locked with `SELECT ... FOR UPDATE` before lifecycle or allocation checks. Workspace ownership is part of the locking query.
+- Waiver persists a trimmed, non-empty reason (maximum 1000 characters) in the existing `waived_reason` column. Cancellation preserves its reason only in append-only audit metadata; no new reason column was added.
+- A fully paid obligation (`paid_paise >= amount_paise` from `fee_obligation_balances`) cannot be waived.
+- Cancellation is rejected when any posted allocation exists (`paid_paise > 0`). Reversed allocations do not count and are never deleted or modified.
+- Waiving a partially paid obligation preserves all posted allocations and the view-derived `paid_paise`/`outstanding_paise`; only the lifecycle and settlement override change.
+- `waived` and `cancelled` are terminal for this milestone. Opposite actions return 409; repeating the same action is an idempotent no-op with no duplicate audit or reason overwrite. No reactivation endpoint exists.
+- Successful transitions write one `fee_obligation.waived` or `fee_obligation.cancelled` audit event in the same transaction with actor, before/after lifecycle state, and reason metadata. Audit failure rolls back the lifecycle update.
+- Payment-allocation posting in a future milestone must lock the same obligation row and re-check lifecycle state before inserting an allocation.
+- The `fee_obligation_balances` view and ADR 0013 settlement semantics are unchanged; no settlement column or cache is added.
 
 ### 3.6 `statement_imports`
 
