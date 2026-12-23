@@ -1,7 +1,7 @@
 # DueBoard — Data Model
 
-**Version:** 0.3 (Phase 2 implemented)
-**Status:** Implemented by Alembic revision `0002_identity_schema` and verified against PostgreSQL 16. Settlement is derived; see ADR 0013. RLS and composite tenant foreign keys are in place.
+**Version:** 0.4 (Phase 4C implemented)
+**Status:** Implemented by Alembic revisions through `0005_demo_session_hardening` and verified against PostgreSQL 16. Settlement is derived; see ADR 0013. RLS and composite tenant foreign keys are in place. Phase 4C uses the existing `fee_structures` schema without a new migration.
 
 ## 1. Conventions
 
@@ -99,6 +99,8 @@ Recurring template that materializes obligations.
 | `created_at`, `updated_at` | timestamptz | NOT NULL |
 
 Index: `(workspace_id, student_id, is_active)`. `custom` cadence requires an explicit obligations workflow and is not auto-generated in the MVP unless implemented and tested.
+
+**Phase 4C management API.** The existing table supports workspace-scoped list/get/create/partial-update/activate/deactivate. `amount_paise` is accepted only as an authoritative positive integer within the BIGINT range; floats and booleans are rejected. New structures default to `is_active = true`; activate/deactivate are idempotent and audit only real transitions. A partial update validates the resulting complete structure (including `end_date >= start_date`) and never rewrites existing `fee_obligations`. No obligation materialization is implemented, so this milestone does not derive period boundaries from cadence. The current product specifications define no active-student precondition for activation; the API does not invent one.
 
 ### 3.5 `fee_obligations`
 
