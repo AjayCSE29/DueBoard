@@ -14,6 +14,7 @@ from app.api.v1.obligation_schemas import (
     FeeObligationListResponse,
     FeeObligationResponse,
     ObligationLifecycleFilter,
+    ObligationReasonRequest,
     ObligationSettlementFilter,
     ObligationStudentStatusFilter,
 )
@@ -22,6 +23,10 @@ from app.auth.types import AuthenticatedUser
 from app.db.context import user_transaction
 from app.db.database import Database
 from app.domain.enums import Capability
+from app.domain.fees.obligation_lifecycle import (
+    cancel_fee_obligation,
+    waive_fee_obligation,
+)
 from app.domain.fees.obligation_queries import (
     get_obligation,
     list_obligations,
@@ -49,13 +54,14 @@ def _obligation_context(
     workspace_id: uuid.UUID,
     user: CurrentUser,
     database: Database,
+    capability: Capability,
 ) -> Iterator[ObligationRequestContext]:
     with user_transaction(database, user.user_id) as session:
         access = require_workspace_access(
             session,
             user.user_id,
             workspace_id,
-            Capability.VIEW_WORKSPACE,
+            capability,
         )
         yield ObligationRequestContext(access=access, user=user, session=session)
 
@@ -65,7 +71,25 @@ def get_obligations_read_context(
     user: CurrentUser,
     database: Annotated[Database, Depends(get_database)],
 ) -> Iterator[ObligationRequestContext]:
-    yield from _obligation_context(workspace_id, user, database)
+    yield from _obligation_context(
+        workspace_id,
+        user,
+        database,
+        Capability.VIEW_WORKSPACE,
+    )
+
+
+def get_obligations_write_context(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    database: Annotated[Database, Depends(get_database)],
+) -> Iterator[ObligationRequestContext]:
+    yield from _obligation_context(
+        workspace_id,
+        user,
+        database,
+        Capability.MANAGE_FEES,
+    )
 
 
 @router.get("", response_model=FeeObligationListResponse)
@@ -108,6 +132,44 @@ def get_fee_obligation_endpoint(
     obligation_id: uuid.UUID,
     context: Annotated[ObligationRequestContext, Depends(get_obligations_read_context)],
 ) -> FeeObligationResponse:
+    return FeeObligationResponse.model_validate(
+        get_obligation(context.session, context.workspace_id, obligation_id)
+    )
+
+
+@router.post("/{obligation_id}/waive", response_model=FeeObligationResponse)
+def waive_fee_obligation_endpoint(
+    obligation_id: uuid.UUID,
+    payload: ObligationReasonRequest,
+    context: Annotated[ObligationRequestContext, Depends(get_obligations_write_context)],
+) -> FeeObligationResponse:
+    waive_fee_obligation(
+        context.session,
+        workspace_id=context.workspace_id,
+        actor=context.user,
+        actor_role=context.access.role.value,
+        obligation_id=obligation_id,
+        reason=payload.reason,
+    )
+    return FeeObligationResponse.model_validate(
+        get_obligation(context.session, context.workspace_id, obligation_id)
+    )
+
+
+@router.post("/{obligation_id}/cancel", response_model=FeeObligationResponse)
+def cancel_fee_obligation_endpoint(
+    obligation_id: uuid.UUID,
+    payload: ObligationReasonRequest,
+    context: Annotated[ObligationRequestContext, Depends(get_obligations_write_context)],
+) -> FeeObligationResponse:
+    cancel_fee_obligation(
+        context.session,
+        workspace_id=context.workspace_id,
+        actor=context.user,
+        actor_role=context.access.role.value,
+        obligation_id=obligation_id,
+        reason=payload.reason,
+    )
     return FeeObligationResponse.model_validate(
         get_obligation(context.session, context.workspace_id, obligation_id)
     )

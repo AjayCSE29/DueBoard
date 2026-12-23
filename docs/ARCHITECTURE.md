@@ -1,7 +1,7 @@
 # DueBoard — Architecture
 
-**Version:** 0.9 (Phase 4F)
-**Status:** Phase 3 shell/demo mode remains in progress and isolated. Phase 4A adds the workspace-scoped student management domain and API; Phase 4B integrates the Students screen with that API through the existing shell, React Query, Zod contracts, role-aware controls, dialogs and toast patterns; Phase 4C adds the workspace-scoped recurring fee-structure management API; Phase 4D records the accepted period contract; Phase 4E adds user-triggered current-plus-next obligation materialization with overlap and reactivation safeguards; Phase 4F adds read-only obligation list/detail APIs over the PostgreSQL settlement view and hardens activation timestamp/partial-period reporting. Payments, obligation lifecycle mutations, historical backfill, reconciliation, reports and AI remain later milestones. See [`ROADMAP.md`](ROADMAP.md).
+**Version:** 1.0 (Phase 4G)
+**Status:** Phase 3 shell/demo mode remains in progress and isolated. Phase 4A adds the workspace-scoped student management domain and API; Phase 4B integrates the Students screen with that API through the existing shell, React Query, Zod contracts, role-aware controls, dialogs and toast patterns; Phase 4C adds the workspace-scoped recurring fee-structure management API; Phase 4D records the accepted period contract; Phase 4E adds user-triggered current-plus-next obligation materialization with overlap and reactivation safeguards; Phase 4F adds read-only obligation list/detail APIs over the PostgreSQL settlement view and hardens activation timestamp/partial-period reporting; Phase 4G adds explicit obligation waiver/cancellation with row locking, allocation restrictions, and append-only audit. Payments, allocation reversals, historical backfill, reconciliation, reports and AI remain later milestones. See [`ROADMAP.md`](ROADMAP.md).
 
 ## 1. Principles
 
@@ -64,7 +64,7 @@ DueBoard/
         v1/identity.py me, memberships, workspace access/creation
         v1/students.py workspace-scoped student management
         v1/fee_structures.py workspace-scoped recurring fee structures and materialization
-        v1/fee_obligations.py read-only obligation ledger list/detail
+        v1/fee_obligations.py obligation ledger reads plus waiver/cancel lifecycle
       auth/
         jwt.py         JWKS verification, cache, key rotation
         dependencies.py bearer/current-user dependencies
@@ -84,7 +84,7 @@ DueBoard/
       domain/
         identity/      workspaces, memberships, capabilities, service
         students/      student model and service
-        fees/          fee-structure and obligation models, period calculator, materialization, ledger queries
+        fees/          fee-structure and obligation models, period calculator, materialization, ledger queries, lifecycle transitions
         imports/       statement imports and imported transactions
         reconciliation/ candidates
         payments/      allocations and receipts
@@ -118,7 +118,9 @@ renders honest backend-pending states for those areas. Phase 4C implements recur
 fee-structure templates. Phase 4E adds user-triggered materialization of the current and next
 complete calendar period. Phase 4F adds read-only obligation list/detail queries over the
 security-invoker settlement view, plus activation-sequence/timestamp and partial-period reporting
-hardening; obligation lifecycle mutations and historical backfill remain later milestones.
+hardening. Phase 4G adds explicit waiver/cancellation transitions with reason validation, row
+locking, posted-allocation restrictions, and append-only audit. Payments, allocation reversals,
+and historical backfill remain later milestones.
 
 ### Module boundaries
 
@@ -158,7 +160,7 @@ Rules:
 - `domain/students/` implements the workspace-scoped student service: filtered/paginated listing, get, create, partial update, archive and restore. Mutations require `MANAGE_STUDENTS`; reads require `VIEW_WORKSPACE`. Every successful mutation appends an audit event in the same transaction with field-name metadata only. Archive/restore lock the student row with `SELECT ... FOR UPDATE` before checking lifecycle state, so concurrent duplicates serialize to one transition and one audit event. Pagination rejects offsets outside PostgreSQL's representable range.
 - Migration `0002_identity_schema` creates all 16 tables, composite workspace foreign keys, the derived settlement view, RLS on every table, append-only audit permissions, and explicit app-role grants.
 - Migration `0004_demo_authorization` adds the ADR 0019 database boundary: immutable `demo.v1` template, demo session/rate tables, four dedicated roles, fixed-search-path `SECURITY DEFINER` functions, demo-only RLS policies, and explicit grants. Migration `0005_demo_session_hardening` adds database-enforced rate ceilings and removes caller-supplied cleanup time. Phase 3B adds the demo session API and a bounded cleanup CLI; Phase 3C adds the isolated frontend demo mode. `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` default to false, so no demo path is exposed in normal configuration.
-- Phase 4A adds the student management API. Phase 4C adds the recurring fee-structure management API: filtered/paginated listing, get, create, partial update, activate and deactivate. Phase 4E adds `POST /api/v1/workspaces/{id}/fee-structures/{fee_structure_id}/materialize`, which generates eligible current-plus-next obligations. Phase 4F adds read-only `GET /api/v1/workspaces/{id}/fee-obligations` and `GET /{obligation_id}` over `fee_obligation_balances` plus student name/status. Payments, imports, reconciliation, receipts, reminders, reports and AI APIs do not exist yet.
+- Phase 4A adds the student management API. Phase 4C adds the recurring fee-structure management API: filtered/paginated listing, get, create, partial update, activate and deactivate. Phase 4E adds `POST /api/v1/workspaces/{id}/fee-structures/{fee_structure_id}/materialize`, which generates eligible current-plus-next obligations. Phase 4F adds read-only `GET /api/v1/workspaces/{id}/fee-obligations` and `GET /{obligation_id}` over `fee_obligation_balances` plus student name/status. Phase 4G adds `POST /fee-obligations/{obligation_id}/waive` and `/cancel`, with reason validation, obligation-row locking, posted-allocation restrictions, and same-transaction audit. Payments, imports, reconciliation, receipts, reminders, reports and AI APIs do not exist yet.
 - `domain/fees/` separates the recurring template (`fee_structures`) from individual obligations (`fee_obligations`). Fee-structure mutations require `MANAGE_FEES`, lock the row before update/transition, validate the resulting complete structure, and append exactly one same-transaction audit event per real change. Materialization locks the same parent row, uses a pure `calendar-v1` period calculator, derives the workspace-local current date, skips partial/inactive/custom structures, applies the latest `fee_structure.activated` audit timestamp as the reactivation boundary, reports exact-existing and non-identical overlapping periods without modification, inserts only new periods with database conflict handling, snapshots integer paise, and audits only inserted obligations. Existing obligations are never rewritten or revived; settlement remains derived. `custom` remains an explicitly managed recurrence placeholder.
 
 ### 4.1 Layers
@@ -198,10 +200,11 @@ Public health endpoints bypass authentication by design. Identity endpoints are
 `/api/v1/workspaces/{id}/fee-structures` (`GET`/`POST`, `GET`/`PATCH /{fee_structure_id}`,
 `POST /{fee_structure_id}/activate`, `POST /{fee_structure_id}/deactivate`,
 `POST /{fee_structure_id}/materialize`), and
-`/api/v1/workspaces/{id}/fee-obligations` (`GET`, `GET /{obligation_id}`).
+`/api/v1/workspaces/{id}/fee-obligations` (`GET`, `GET /{obligation_id}`,
+`POST /{obligation_id}/waive`, `POST /{obligation_id}/cancel`).
 Student reads require `VIEW_WORKSPACE`; student writes require `MANAGE_STUDENTS` (owner/admin/tutor).
 Fee-structure reads require `VIEW_WORKSPACE`; writes and materialization require `MANAGE_FEES` (owner/admin/tutor).
-Obligation reads require `VIEW_WORKSPACE`, so all four roles can read; these endpoints are read-only.
+Obligation reads require `VIEW_WORKSPACE`, so all four roles can read. Waiver/cancellation require `MANAGE_FEES` (owner/admin/tutor); viewer is read-only.
 The verified JWT subject and database membership record are the only authorization inputs. A workspace
 ID in the path is validated against membership; header/body workspace IDs never grant access. API
 authorization is authoritative; RLS is defense in depth.
@@ -270,6 +273,8 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 **Fee obligation materialization:** user-triggered generation considers the workspace-local current calendar period plus the next. Monthly uses calendar months; quarterly uses calendar quarters; only complete periods inside `[start_date, end_date]` are eligible; no proration. Due dates use `due_day` in the period's first month. Custom structures are skipped. Partial periods are returned with explicit `partial_start`/`partial_end`/`partial_start_and_end` reasons and are never inserted or audited. The latest `fee_structure.activated` audit event ordered by append-only `sequence`, converted to workspace time, is the reactivation boundary; new activation events capture `clock_timestamp()` after the fee-structure row lock so a lock wait across local midnight cannot corrupt the boundary. Inactive gaps are not automatically backfilled. Exact-existing periods are reported; non-identical overlaps for the same structure are reported and never inserted, split, or rewritten. The structured partial unique index plus `ON CONFLICT DO NOTHING` makes retries/concurrency safe. Each newly inserted obligation snapshots the structure amount, uses lifecycle `active`, and appends one same-transaction audit event.
 
 **Fee obligation read model:** list/detail queries read `fee_obligation_balances` (security-invoker view) joined to students for name/status. Settlement values and settlement-status filters come only from the view; Python does not recalculate them. The API exposes no student contact/guardian/notes fields. Archived students remain visible by default; pagination is bounded and ordered by due date, period start, and obligation ID.
+
+**Fee obligation lifecycle:** explicit `active → waived` and `active → cancelled` actions require `MANAGE_FEES`, a trimmed reason (max 1000), and a `SELECT ... FOR UPDATE` lock on the obligation row before checking lifecycle or allocations. Waiver persists `waived_reason`; cancellation keeps its reason in append-only audit. Fully paid obligations cannot be waived; any posted allocation blocks cancellation; reversed allocations do not count. `waived`/`cancelled` are terminal for this milestone, opposite actions return 409, repeated same actions are no-ops, and no reactivation route exists. Successful transitions append one audit event in the same transaction; audit failure rolls back the lifecycle update. Future payment-allocation posting must lock the same obligation row and re-check lifecycle state before inserting.
 
 **Fee obligation:** persist lifecycle `active → waived/cancelled`; derive settlement `pending → partially_paid → paid` from posted allocations in the `fee_obligation_balances` view. No settlement status column exists. See ADR 0013.
 

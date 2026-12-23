@@ -4,7 +4,9 @@ import uuid
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.domain.fees.obligation_lifecycle import MAX_REASON_LENGTH
 
 ObligationLifecycleFilter = Literal["active", "waived", "cancelled", "all"]
 ObligationSettlementFilter = Literal[
@@ -43,3 +45,14 @@ class FeeObligationListResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+class ObligationReasonRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=MAX_REASON_LENGTH)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def trim_reason(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
