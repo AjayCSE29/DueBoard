@@ -1,7 +1,7 @@
 # DueBoard — Architecture
 
 **Version:** 0.4 (Phase 3)
-**Status:** Phase 3 application shell is implemented: responsive desktop/mobile navigation, authenticated routes, Supabase sign-in, typed API client, workspace selection/creation, role-aware settings and member management, shared design system, and real-browser evidence. Financial screens are honest backend-pending shells. Demo entry remains blocked by the absence of a safe backend demo authorization boundary. Financial workflows, imports, reconciliation, AI runtime, and reports remain later phases. See [`ROADMAP.md`](ROADMAP.md).
+**Status:** Phase 3 application shell and isolated synthetic-demo frontend mode are implemented: separate normal/demo auth modes, `sessionStorage`-only demo token lifecycle, persistent synthetic banner, responsive shell, and real-browser evidence against a local backend/PostgreSQL for demo mode. `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` default to false. Demo business-data APIs, financial workflows, imports, reconciliation, AI runtime, and reports remain later phases. See [`ROADMAP.md`](ROADMAP.md).
 
 ## 1. Principles
 
@@ -149,7 +149,7 @@ Rules:
 - `auth/` verifies Supabase ES256/RS256 access tokens with cached JWKS, required claims, subject UUID validation, and bounded refresh/timeout. Identity endpoints receive only a verified user UUID.
 - `domain/identity/` resolves memberships and capabilities and implements `/api/v1/me`, `/me/workspaces`, workspace access, atomic workspace creation with the creator's owner membership, and owner-only membership add/update/remove. Admins can read the member list but cannot mutate it.
 - Migration `0002_identity_schema` creates all 16 tables, composite workspace foreign keys, the derived settlement view, RLS on every table, append-only audit permissions, and explicit app-role grants.
-- Migration `0004_demo_authorization` adds the ADR 0019 database boundary: immutable `demo.v1` template, demo session/rate tables, four dedicated roles, fixed-search-path `SECURITY DEFINER` functions, demo-only RLS policies, and explicit grants. Migration `0005_demo_session_hardening` adds database-enforced rate ceilings and removes caller-supplied cleanup time. Phase 3B adds the demo session API and a bounded cleanup CLI, but no frontend demo mode or public enablement. `DEMO_ENABLED` defaults to false and no demo path is exposed in normal configuration.
+- Migration `0004_demo_authorization` adds the ADR 0019 database boundary: immutable `demo.v1` template, demo session/rate tables, four dedicated roles, fixed-search-path `SECURITY DEFINER` functions, demo-only RLS policies, and explicit grants. Migration `0005_demo_session_hardening` adds database-enforced rate ceilings and removes caller-supplied cleanup time. Phase 3B adds the demo session API and a bounded cleanup CLI; Phase 3C adds the isolated frontend demo mode. `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` default to false, so no demo path is exposed in normal configuration.
 - Demo seed/reset and audit/outbox helpers exist. No financial/product API or AI/notification workflow exists yet.
 
 ### 4.1 Layers
@@ -234,6 +234,16 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 - Issuance calls the database function inside one transaction and returns the token only after commit. Reset resolves the old session, revokes it, and issues a new session in the same transaction; failure rolls back the revocation. Revocation is idempotent and non-enumerating.
 - `DEMO_TOKEN_TTL_SECONDS` is capped at 30 minutes. API limit settings are capped at the database ceilings (900-second window, 5 per IP, 50 active, 500 daily). Stricter limits are allowed; values above the ceilings are rejected by the database.
 - The cleanup CLI runs as `dueboard_demo_cleanup_executor` using only `DEMO_CLEANUP_DATABASE_URL`, verifies its role, and calls only `app.cleanup_demo_sessions(batch_size)`. It emits only a sanitized deleted count and does not run on a scheduler.
+- The API computes the TTL baseline from PostgreSQL transaction time (`SELECT now()` in the same transaction), not the application clock, so a maximum 30-minute TTL cannot be rejected by clock skew. Successful issuance/reset responses use `Cache-Control: no-store` and `Pragma: no-cache`; `429` responses include a bounded `Retry-After`.
+
+**Frontend normal and demo modes (implemented, demo disabled by default):**
+
+- `VITE_API_BASE_URL` is required in both modes. Normal sign-in additionally requires `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Demo mode works with no Supabase configuration when `VITE_DEMO_ENTRY_ENABLED=true`; that flag is only a visibility hint and the backend `DEMO_ENABLED` remains authoritative.
+- The auth context carries an explicit mode discriminator (`restoring`, `normal`, `demo`). Demo sessions are not represented as normal authenticated users. Normal and demo credentials are mutually exclusive: the API client attaches exactly one of `Authorization: Bearer` or `X-Demo-Token` per request.
+- Demo tokens live only in `sessionStorage` under `dueboard.demoToken`; no localStorage, cookie, URL, or query storage is used. Tokens are never logged or placed in application response state. Tokens, IPs, and session/workspace IDs are never exposed in HTTP responses.
+- On reload, the frontend reads the token, calls `GET /api/v1/demo/session`, and enters demo mode only after backend confirmation. Invalid/expired/revoked or unverifiable sessions clear the token and show an honest sign-in notice; a stored token alone is never treated as authentication.
+- Entry issues a session through the real API. Reset replaces the token only after a successful response. Exit always clears local storage even if server-side revocation cannot be confirmed, and reports that honestly.
+- The existing shell and routes are reused. Demo mode uses a synthetic workspace adapter (no normal workspace queries), a persistent `Synthetic demo — not real data` banner with expiry/reset/exit, and backend-pending states for Overview, Students, Fee Ledger, Reconciliation, Reminders, and Reports. Settings shows a demo-safe notice instead of member administration.
 
 ### 4.4 Financial state machine
 
@@ -273,7 +283,7 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 - Shared components: buttons, inputs, selects, labels, fields, tables, status badges, dialogs, toasts, skeletons, empty/error/pending states, page headers, workspace selector.
 - `src/lib/money.ts` remains the only paise formatter. Status labels remain textual, not color-only.
 - Overview shows live workspace identity only; no financial totals. Student, fee ledger, reconciliation, reminders and reports are backend-pending shells.
-- The seeded demo workspace is intentionally not exposed: RLS hides it and no public demo authorization boundary exists. The sign-in screen states this honestly.
+- The seeded demo workspace is intentionally not exposed to normal membership. Phase 3C adds a separate frontend demo mode only when both the frontend visibility hint and the backend demo are enabled; otherwise the sign-in screen states that demo entry is disabled.
 - Playwright verifies shell/navigation/workspace/role flows at 360, 390 and desktop, including overflow checks, More dialog, keyboard focus/Escape, sign-in, workspace creation and selection. Evidence: `docs/evidence/phase3/`.
 
 ### 5.1 Remaining frontend work

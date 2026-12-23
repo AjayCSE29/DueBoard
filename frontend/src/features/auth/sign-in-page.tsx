@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { ArrowRight, ShieldCheck } from 'lucide-react'
+import { ArrowRight, FlaskConical, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
@@ -10,6 +10,7 @@ import { Button } from '../../components/ui/button'
 import { Field } from '../../components/ui/field'
 import { Input } from '../../components/ui/input'
 import { LoadingPage } from '../../app/loading-page'
+import { ApiError } from '../../lib/api-client'
 import { useAuth } from './auth-context'
 
 const signInSchema = z.object({
@@ -19,11 +20,25 @@ const signInSchema = z.object({
 
 type SignInValues = z.infer<typeof signInSchema>
 
+function demoErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 503) {
+      return 'The synthetic demo is not available right now. Please try again later.'
+    }
+    if (error.status === 429) {
+      return 'Too many demo sessions were requested. Please wait a moment and try again.'
+    }
+  }
+  return 'Could not start the synthetic demo. Please try again.'
+}
+
 export function SignInPage() {
   const auth = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [formError, setFormError] = useState<string | null>(null)
+  const [demoError, setDemoError] = useState<string | null>(null)
+  const [demoStarting, setDemoStarting] = useState(false)
   const {
     register,
     handleSubmit,
@@ -33,21 +48,38 @@ export function SignInPage() {
     defaultValues: { email: '', password: '' },
   })
 
-  if (auth.status === 'loading') return <LoadingPage label="Checking your session" />
-  if (auth.status === 'authenticated') {
+  if (auth.status === 'loading' || auth.mode === 'restoring') {
+    return <LoadingPage label="Checking your session" />
+  }
+  if (auth.status === 'authenticated' || auth.status === 'demo') {
     return <Navigate to="/overview" replace />
   }
+
+  const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname
+  const destination = from && from.startsWith('/') ? from : '/overview'
 
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null)
     try {
       await auth.signIn(values.email, values.password)
-      const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname
-      void navigate(from && from.startsWith('/') ? from : '/overview', { replace: true })
+      void navigate(destination, { replace: true })
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Sign-in failed. Please try again.')
     }
   })
+
+  const startDemo = async () => {
+    setDemoError(null)
+    setDemoStarting(true)
+    try {
+      await auth.enterDemo()
+      void navigate(destination, { replace: true })
+    } catch (error) {
+      setDemoError(demoErrorMessage(error))
+    } finally {
+      setDemoStarting(false)
+    }
+  }
 
   return (
     <main className="grid min-h-screen bg-[#FAFAF5] lg:grid-cols-[minmax(0,1fr)_28rem]">
@@ -79,48 +111,100 @@ export function SignInPage() {
               Use the email and password for your DueBoard account.
             </p>
           </div>
-          <form onSubmit={(event) => void onSubmit(event)} className="mt-6 space-y-4" noValidate>
-            <Field label="Email" htmlFor="sign-in-email" error={errors.email?.message}>
-              <Input
-                id="sign-in-email"
-                type="email"
-                autoComplete="email"
-                aria-invalid={Boolean(errors.email)}
-                aria-describedby={errors.email ? 'sign-in-email-error' : undefined}
-                {...register('email')}
-              />
-            </Field>
-            <Field label="Password" htmlFor="sign-in-password" error={errors.password?.message}>
-              <Input
-                id="sign-in-password"
-                type="password"
-                autoComplete="current-password"
-                aria-invalid={Boolean(errors.password)}
-                aria-describedby={errors.password ? 'sign-in-password-error' : undefined}
-                {...register('password')}
-              />
-            </Field>
-            {formError ? (
-              <p
-                className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
-                role="alert"
+
+          {auth.demoNotice ? (
+            <p
+              className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+              role="status"
+            >
+              {auth.demoNotice}
+              <button
+                type="button"
+                className="ml-2 underline underline-offset-2"
+                onClick={auth.dismissDemoNotice}
               >
-                {formError}
-              </p>
-            ) : null}
-            <Button type="submit" className="w-full" loading={isSubmitting}>
-              Sign in
-              <ArrowRight aria-hidden="true" className="size-4" />
-            </Button>
-          </form>
+                Dismiss
+              </button>
+            </p>
+          ) : null}
+
+          {auth.normalAuthConfigured ? (
+            <form onSubmit={(event) => void onSubmit(event)} className="mt-6 space-y-4" noValidate>
+              <Field label="Email" htmlFor="sign-in-email" error={errors.email?.message}>
+                <Input
+                  id="sign-in-email"
+                  type="email"
+                  autoComplete="email"
+                  aria-invalid={Boolean(errors.email)}
+                  aria-describedby={errors.email ? 'sign-in-email-error' : undefined}
+                  {...register('email')}
+                />
+              </Field>
+              <Field label="Password" htmlFor="sign-in-password" error={errors.password?.message}>
+                <Input
+                  id="sign-in-password"
+                  type="password"
+                  autoComplete="current-password"
+                  aria-invalid={Boolean(errors.password)}
+                  aria-describedby={errors.password ? 'sign-in-password-error' : undefined}
+                  {...register('password')}
+                />
+              </Field>
+              {formError ? (
+                <p
+                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+                  role="alert"
+                >
+                  {formError}
+                </p>
+              ) : null}
+              <Button type="submit" className="w-full" loading={isSubmitting}>
+                Sign in
+                <ArrowRight aria-hidden="true" className="size-4" />
+              </Button>
+            </form>
+          ) : (
+            <p className="mt-6 rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm leading-6 text-neutral-700">
+              Normal account sign-in is not configured in this build. Use the synthetic demo below.
+            </p>
+          )}
 
           <div className="mt-6 border border-neutral-200 bg-white p-4">
-            <h2 className="text-sm font-semibold text-[#333333]">Synthetic demo entry</h2>
-            <p className="mt-1 text-sm leading-6 text-neutral-600">
-              The demo workspace is not exposed in this build. The backend hides seeded demo data
-              from ordinary tenant access and does not yet provide a safe public demo authorization
-              boundary. A demo flow will be enabled only after that backend boundary exists.
-            </p>
+            <div className="flex items-center gap-2">
+              <FlaskConical aria-hidden="true" className="size-4 text-amber-700" />
+              <h2 className="text-sm font-semibold text-[#333333]">Synthetic demo entry</h2>
+            </div>
+            {auth.demoEntryEnabled ? (
+              <>
+                <p className="mt-1 text-sm leading-6 text-neutral-600">
+                  Explore the application shell with a temporary, isolated synthetic workspace. No
+                  account is required. All records are fictional.
+                </p>
+                {demoError ? (
+                  <p
+                    className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+                    role="alert"
+                  >
+                    {demoError}
+                  </p>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="mt-3 w-full"
+                  onClick={() => void startDemo()}
+                  loading={demoStarting}
+                >
+                  Try synthetic demo
+                  <ArrowRight aria-hidden="true" className="size-4" />
+                </Button>
+              </>
+            ) : (
+              <p className="mt-1 text-sm leading-6 text-neutral-600">
+                Synthetic demo entry is disabled in this build. The backend demo boundary remains
+                disabled unless the server explicitly enables it.
+              </p>
+            )}
           </div>
           <p className="mt-6 text-xs leading-5 text-neutral-500">
             Access is enforced by the DueBoard API and database policies. This screen never grants

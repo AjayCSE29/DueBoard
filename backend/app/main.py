@@ -86,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Content-Type",
             "Idempotency-Key",
             "X-Demo-Token",
+            "X-Forwarded-For",
             resolved_settings.request_id_header,
         ],
         expose_headers=[resolved_settings.request_id_header],

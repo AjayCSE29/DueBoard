@@ -30,27 +30,30 @@ export class ApiError extends Error {
   }
 }
 
+export type ApiCredential = { type: 'bearer'; token: string } | { type: 'demo'; token: string }
+
+export type CredentialProvider = () => Promise<ApiCredential | null>
+
 export interface ApiRequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
   body?: unknown
   signal?: AbortSignal
   headers?: Record<string, string>
+  auth?: 'required' | 'none'
 }
-
-export type TokenProvider = () => Promise<string | null>
 
 export class ApiClient {
   private readonly baseUrl: string
-  private readonly getAccessToken: TokenProvider
+  private readonly getCredential: CredentialProvider | undefined
   private readonly onUnauthorized: (() => void) | undefined
 
   constructor(options: {
     baseUrl: string
-    getAccessToken: TokenProvider
+    getCredential?: CredentialProvider | undefined
     onUnauthorized?: (() => void) | undefined
   }) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
-    this.getAccessToken = options.getAccessToken
+    this.getCredential = options.getCredential
     this.onUnauthorized = options.onUnauthorized
   }
 
@@ -77,21 +80,45 @@ export class ApiClient {
     await this.readJson(response)
   }
 
-  private async fetch(path: string, options: ApiRequestOptions): Promise<Response> {
-    const token = await this.getAccessToken()
-    if (!token) {
+  private async credential(options: ApiRequestOptions): Promise<ApiCredential | null> {
+    if (options.auth === 'none') return null
+    const credential = this.getCredential ? await this.getCredential() : null
+    if (!credential?.token) {
       throw new ApiError(401, 'unauthorized', 'Your session has expired. Please sign in again.')
     }
+    return credential
+  }
+
+  private headersWithCredential(
+    options: ApiRequestOptions,
+    credential: ApiCredential | null,
+  ): Record<string, string> {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      ...options.headers,
+    }
+    for (const key of Object.keys(headers)) {
+      const normalized = key.toLowerCase()
+      if (normalized === 'authorization' || normalized === 'x-demo-token') {
+        delete headers[key]
+      }
+    }
+    if (credential?.type === 'bearer') {
+      headers.Authorization = `Bearer ${credential.token}`
+    } else if (credential?.type === 'demo') {
+      headers['X-Demo-Token'] = credential.token
+    }
+    return headers
+  }
+
+  private async fetch(path: string, options: ApiRequestOptions): Promise<Response> {
+    const credential = await this.credential(options)
 
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 20_000)
     options.signal?.addEventListener('abort', () => controller.abort(), { once: true })
 
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...options.headers,
-    }
+    const headers = this.headersWithCredential(options, credential)
     if (options.body !== undefined) headers['Content-Type'] = 'application/json'
 
     const requestInit: RequestInit = {
@@ -151,6 +178,8 @@ export class ApiClient {
         return 'The requested item was not found.'
       case 422:
         return 'Please check the submitted information and try again.'
+      case 429:
+        return 'Too many requests. Please try again shortly.'
       case 503:
         return 'DueBoard is temporarily unavailable. Please try again shortly.'
       default:

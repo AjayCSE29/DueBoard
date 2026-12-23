@@ -4,7 +4,7 @@ import hashlib
 import logging
 import secrets
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -47,8 +47,33 @@ def hash_demo_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def demo_expiry(settings: Settings) -> datetime:
-    return datetime.now(UTC) + timedelta(seconds=settings.demo_token_ttl_seconds)
+def database_now(session: Session) -> datetime:
+    """Use the transaction's PostgreSQL clock as the token TTL baseline.
+
+    PostgreSQL ``now()`` is fixed for the transaction and is also what the
+    database function compares against. This avoids rejecting a maximum-TTL
+    token because the application clock is ahead of the database clock.
+    """
+    try:
+        value = session.scalar(text("SELECT now()"))
+    except DBAPIError as exc:
+        _log_database_failure("clock", exc)
+        raise AppError(
+            503,
+            "demo_unavailable",
+            "The demo is temporarily unavailable.",
+        ) from exc
+    if not isinstance(value, datetime):
+        raise AppError(
+            503,
+            "demo_unavailable",
+            "The demo is temporarily unavailable.",
+        )
+    return value
+
+
+def demo_expiry(session: Session, settings: Settings) -> datetime:
+    return database_now(session) + timedelta(seconds=settings.demo_token_ttl_seconds)
 
 
 def _sqlstate(exc: DBAPIError) -> str | None:
@@ -96,10 +121,18 @@ def issue_demo_session(
         ).one()
     except DBAPIError as exc:
         if _sqlstate(exc) == "53400":
+            retry_after = max(
+                1,
+                min(
+                    settings.demo_issue_window_seconds,
+                    settings.demo_token_ttl_seconds,
+                ),
+            )
             raise AppError(
                 429,
                 "demo_rate_limited",
                 "Too many demo sessions. Try again later.",
+                headers={"Retry-After": str(retry_after)},
             ) from exc
         _log_database_failure("issue", exc)
         raise AppError(

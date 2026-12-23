@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -16,11 +17,19 @@ logger = logging.getLogger(__name__)
 class AppError(Exception):
     """A controlled application failure with a safe, client-facing message."""
 
-    def __init__(self, status_code: int, code: str, message: str) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
+        self.headers = headers
 
 
 def _request_id(request: Request) -> str:
@@ -52,10 +61,12 @@ def error_response(
     code: str,
     message: str,
     details: list[dict[str, Any]] | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
         content=error_payload(request, code, message, details),
+        headers=headers,
     )
 
 
@@ -76,7 +87,13 @@ _HTTP_ERRORS: dict[int, tuple[str, str]] = {
 async def handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, AppError):
         return error_response(request, 500, "internal_error", "An unexpected error occurred.")
-    return error_response(request, exc.status_code, exc.code, exc.message)
+    return error_response(
+        request,
+        exc.status_code,
+        exc.code,
+        exc.message,
+        headers=exc.headers,
+    )
 
 
 async def handle_validation_error(request: Request, exc: Exception) -> JSONResponse:

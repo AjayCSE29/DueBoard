@@ -1,9 +1,37 @@
-import { LogOut, UserRound } from 'lucide-react'
+import { FlaskConical, LogOut, UserRound } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 
 import { useAuth } from './auth-context'
 
 export function AccountMenu({ compact = false }: { compact?: boolean }) {
   const auth = useAuth()
+  const navigate = useNavigate()
+
+  if (auth.mode === 'demo') {
+    return (
+      <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2">
+        <div className="flex items-center gap-2">
+          <FlaskConical aria-hidden="true" className="size-4 text-amber-800" />
+          {compact ? null : (
+            <span className="truncate text-xs font-medium text-amber-950">
+              Synthetic demo session
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            void auth.exitDemo().finally(() => void navigate('/sign-in', { replace: true }))
+          }}
+          className="mt-2 flex w-full items-center gap-2 rounded px-1 py-1.5 text-left text-sm text-[#333333] hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2E7D32]"
+        >
+          <LogOut aria-hidden="true" className="size-4" />
+          Exit demo
+        </button>
+      </div>
+    )
+  }
+
   const email = auth.user?.email ?? 'Signed-in user'
   const id = auth.user?.id ?? ''
 

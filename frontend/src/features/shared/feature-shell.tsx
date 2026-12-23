@@ -4,6 +4,7 @@ import { PageHeader } from '../../components/page-header'
 import { BackendPendingState } from '../../components/states'
 import { Badge } from '../../components/ui/badge'
 import { useWorkspace } from '../../app/workspace-context'
+import { useAuth } from '../../features/auth/auth-context'
 import { ROLE_LABELS } from '../../lib/permissions'
 
 export function FeatureShell({
@@ -22,6 +23,8 @@ export function FeatureShell({
   actions?: ReactNode
 }) {
   const { role } = useWorkspace()
+  const auth = useAuth()
+  const isDemo = auth.mode === 'demo'
   return (
     <div className="space-y-6">
       <PageHeader
@@ -30,7 +33,9 @@ export function FeatureShell({
         description={description}
         actions={
           actions ??
-          (role ? (
+          (isDemo ? (
+            <Badge tone="warning">Synthetic demo</Badge>
+          ) : role ? (
             <Badge tone={role === 'viewer' ? 'neutral' : 'info'}>
               {ROLE_LABELS[role]}
               {role === 'viewer' ? ' · read-only' : ''}
@@ -53,8 +58,9 @@ export function FeatureShell({
           ))}
         </ul>
         <p className="mt-4 border-t border-neutral-100 pt-3 text-xs leading-5 text-neutral-500">
-          No filters, totals, statuses or actions are shown until the backend endpoint exists and
-          returns workspace-scoped data.
+          {isDemo
+            ? 'This is a synthetic demo route. Demo business-data APIs are not available in this phase, so no fictional records, totals or statuses are fabricated here.'
+            : 'No filters, totals, statuses or actions are shown until the backend endpoint exists and returns workspace-scoped data.'}
         </p>
       </section>
     </div>

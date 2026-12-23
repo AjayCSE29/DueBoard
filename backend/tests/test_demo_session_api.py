@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import Annotated, Any
 
 import pytest
@@ -14,11 +15,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
 from app.api.v1.demo_dependencies import DemoAuthenticatedSession, get_demo_session_context
 from app.core.config import Settings
 from app.domain.demo.ip import hash_client_ip
-from app.domain.demo.service import DEMO_LABEL, DEMO_SEED_VERSION
+from app.domain.demo.service import DEMO_LABEL, DEMO_SEED_VERSION, demo_expiry
 from app.main import create_app
 
 TEST_SECRET = "test-demo-ip-hash-secret-0123456789abcdef"
@@ -104,6 +106,18 @@ def _session_row(migrator_engine: Engine, token: str) -> dict[str, Any]:
     }
 
 
+def test_demo_expiry_uses_the_database_transaction_clock(
+    app_engine: Engine,
+    integration_settings: Settings,
+) -> None:
+    settings = _settings(integration_settings, demo_token_ttl_seconds=1800)
+    with Session(app_engine) as session, session.begin():
+        database_now = session.scalar(text("SELECT now()"))
+        expires_at = demo_expiry(session, settings)
+    assert database_now is not None
+    assert expires_at - database_now == timedelta(seconds=1800)
+
+
 def test_api_does_not_use_the_cleanup_database_url(integration_settings: Settings) -> None:
     with _demo_client(
         integration_settings,
@@ -136,6 +150,8 @@ def test_issue_returns_hash_only_token_and_no_internal_identifiers(
         response = client.post("/api/v1/demo/sessions")
 
     assert response.status_code == 201
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["pragma"] == "no-cache"
     body = response.json()
     assert set(body) == {"token", "token_type", "expires_at", "seed_version", "label"}
     assert body["token_type"] == "demo"
@@ -350,6 +366,7 @@ def test_per_ip_rate_limit_is_enforced(integration_settings: Settings) -> None:
         assert client.post("/api/v1/demo/sessions").status_code == 201
         limited = client.post("/api/v1/demo/sessions")
         assert limited.status_code == 429
+        assert int(limited.headers["retry-after"]) > 0
         body = limited.json()
         assert body["error"]["code"] == "demo_rate_limited"
         assert "create_demo_session" not in limited.text
@@ -366,6 +383,7 @@ def test_active_session_capacity_is_enforced(integration_settings: Settings) -> 
         assert client.post("/api/v1/demo/sessions").status_code == 201
         capacity = client.post("/api/v1/demo/sessions")
         assert capacity.status_code == 429
+        assert int(capacity.headers["retry-after"]) > 0
         assert capacity.json()["error"]["code"] == "demo_rate_limited"
 
 
@@ -378,6 +396,7 @@ def test_daily_issuance_limit_is_enforced(integration_settings: Settings) -> Non
         assert client.post("/api/v1/demo/sessions").status_code == 201
         daily = client.post("/api/v1/demo/sessions")
         assert daily.status_code == 429
+        assert int(daily.headers["retry-after"]) > 0
 
 
 def test_trusted_untrusted_and_malformed_forwarding_headers(
@@ -447,6 +466,8 @@ def test_reset_revokes_old_session_and_returns_new_token_after_commit(
             headers={"X-Demo-Token": old["token"]},
         )
         assert reset.status_code == 201
+        assert reset.headers["cache-control"] == "no-store"
+        assert reset.headers["pragma"] == "no-cache"
         new = reset.json()
         assert new["token"] != old["token"]
         assert set(new) == {"token", "token_type", "expires_at", "seed_version", "label"}

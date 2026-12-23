@@ -227,3 +227,19 @@ def test_demo_trusted_proxy_cidrs_are_normalized_and_validated() -> None:
         assert "DEMO_TRUSTED_PROXY_CIDRS" in str(exc)
     else:
         raise AssertionError("Malformed trusted proxy CIDRs must be rejected.")
+
+
+def test_cors_allows_demo_and_forwarded_headers(client: TestClient) -> None:
+    response = client.options(
+        "/api/v1/demo/sessions",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-demo-token,x-forwarded-for",
+        },
+    )
+
+    assert response.status_code == 200
+    allowed = response.headers["access-control-allow-headers"].lower()
+    assert "x-demo-token" in allowed
+    assert "x-forwarded-for" in allowed

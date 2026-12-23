@@ -21,6 +21,7 @@ import {
 } from '../../components/ui/table'
 import { useToast } from '../../components/ui/toast-context'
 import { useWorkspace } from '../../app/workspace-context'
+import { useAuth } from '../../features/auth/auth-context'
 import { userFacingError } from '../../lib/api-client'
 import { formatDate, shortenId } from '../../lib/format'
 import { can, ROLE_LABELS } from '../../lib/permissions'
@@ -41,9 +42,11 @@ import {
 const ROLE_OPTIONS: WorkspaceRole[] = ['owner', 'admin', 'tutor', 'viewer']
 
 export function SettingsPage() {
+  const auth = useAuth()
   const { selectedWorkspace, detail, role } = useWorkspace()
   const workspace = detail ?? selectedWorkspace
 
+  if (auth.mode === 'demo') return <DemoSettings />
   if (!workspace || !role) return null
 
   const canViewMembers = can(role, 'view_members')
@@ -421,6 +424,31 @@ function AddMemberPanel({ workspaceId }: { workspaceId: string }) {
           </Button>
         </div>
       </form>
+    </div>
+  )
+}
+
+function DemoSettings() {
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Synthetic demo"
+        title="Settings"
+        description="Workspace settings and membership are intentionally unavailable in the synthetic demo."
+        actions={<Badge tone="warning">Synthetic demo</Badge>}
+      />
+      <section className="border border-amber-200 bg-amber-50 p-5 text-amber-950">
+        <div className="flex items-start gap-3">
+          <LockKeyhole aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold">No member or workspace administration</h2>
+            <p className="text-sm leading-6">
+              A demo visitor is not a normal authenticated user and has no workspace membership.
+              Member lists, invitations and workspace settings are not available in this mode.
+            </p>
+          </div>
+        </div>
+      </section>
     </div>
   )
 }

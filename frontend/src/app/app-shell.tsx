@@ -1,5 +1,5 @@
 import { MoreHorizontal } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 
 import { BrandMark } from '../components/brand-mark'
@@ -13,10 +13,11 @@ import { Dialog } from '../components/ui/dialog'
 import { Button } from '../components/ui/button'
 import { AccountMenu } from '../features/auth/account-menu'
 import { useAuth } from '../features/auth/auth-context'
+import { DemoBanner } from '../features/demo/demo-banner'
 import { WorkspaceSelector } from '../features/workspaces/workspace-selector'
 import { cn } from '../lib/cn'
 import { WorkspaceBoundary } from './workspace-boundary'
-import { WorkspaceProvider } from './workspace-provider'
+import { DemoWorkspaceProvider, WorkspaceProvider } from './workspace-provider'
 
 function navLinkClasses({ isActive }: { isActive: boolean }): string {
   return cn(
@@ -115,19 +116,37 @@ export function MobileBottomNavigation() {
           ))}
         </nav>
         <div className="mt-4 border-t border-neutral-200 pt-4">
-          <p className="truncate text-sm font-medium text-[#333333]">
-            {auth.user?.email ?? 'Signed-in user'}
-          </p>
-          <Button
-            variant="secondary"
-            className="mt-2 w-full"
-            onClick={() => {
-              setMoreOpen(false)
-              void auth.signOut()
-            }}
-          >
-            Sign out
-          </Button>
+          {auth.mode === 'demo' ? (
+            <>
+              <p className="truncate text-sm font-medium text-[#333333]">Synthetic demo session</p>
+              <Button
+                variant="secondary"
+                className="mt-2 w-full"
+                onClick={() => {
+                  setMoreOpen(false)
+                  void auth.exitDemo()
+                }}
+              >
+                Exit demo
+              </Button>
+            </>
+          ) : (
+            <>
+              <p className="truncate text-sm font-medium text-[#333333]">
+                {auth.user?.email ?? 'Signed-in user'}
+              </p>
+              <Button
+                variant="secondary"
+                className="mt-2 w-full"
+                onClick={() => {
+                  setMoreOpen(false)
+                  void auth.signOut()
+                }}
+              >
+                Sign out
+              </Button>
+            </>
+          )}
         </div>
       </Dialog>
     </>
@@ -166,8 +185,30 @@ function MobileNavLink({
 }
 
 export function AppShell() {
+  const auth = useAuth()
+  if (auth.mode === 'demo') {
+    return (
+      <DemoWorkspaceProvider>
+        <ShellFrame demo>
+          <Outlet />
+        </ShellFrame>
+      </DemoWorkspaceProvider>
+    )
+  }
   return (
     <WorkspaceProvider>
+      <ShellFrame>
+        <WorkspaceBoundary>
+          <Outlet />
+        </WorkspaceBoundary>
+      </ShellFrame>
+    </WorkspaceProvider>
+  )
+}
+
+function ShellFrame({ demo = false, children }: { demo?: boolean; children: ReactNode }) {
+  return (
+    <>
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:shadow"
@@ -178,17 +219,16 @@ export function AppShell() {
         <DesktopSidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <MobileHeader />
+          {demo ? <DemoBanner /> : null}
           <main
             id="main-content"
             className="mx-auto w-full max-w-[1180px] flex-1 px-4 pt-5 pb-28 sm:px-6 lg:px-8 lg:py-8"
           >
-            <WorkspaceBoundary>
-              <Outlet />
-            </WorkspaceBoundary>
+            {children}
           </main>
           <MobileBottomNavigation />
         </div>
       </div>
-    </WorkspaceProvider>
+    </>
   )
 }

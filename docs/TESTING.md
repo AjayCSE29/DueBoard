@@ -208,9 +208,10 @@ A change is mergeable only when:
 | Identity API | Complete locally | 15 tests: auth, isolation, workspace creation, owner-only member mutations, role matrix, last-owner guard |
 | Demo seed | Complete locally | 6 tests: idempotency, reset scope, production refusal, synthetic data |
 | Demo DB migration | Complete locally and in a fresh PG16 cluster | `0004`/`0005` upgrade plus `0005` downgrade/re-upgrade; `alembic check`; fresh role bootstrap container |
-| Demo session API | Complete locally | 16 FastAPI/PostgreSQL tests: issue/status/revoke/reset, auth separation, rate/capacity, proxy/IP, context binding, rollback, error redaction |
+| Demo session API | Complete locally | 17 FastAPI/PostgreSQL tests: issue/status/revoke/reset, auth separation, rate/capacity, proxy/IP, context binding, rollback, cache/Retry-After headers, error redaction |
 | Demo proxy/IP resolution | Complete locally | 6 unit tests for trusted/untrusted peers, IPv4/IPv6, malformed/ambiguous chains, HMAC stability |
 | Demo cleanup CLI | Complete locally | 6 tests: executor-only URL, role verification, bounded batch, missing config, sanitized output |
+| Demo frontend mode | Complete locally | 86 Vitest tests and 16 Playwright tests (normal + real-backend demo); sessionStorage lifecycle, mode isolation, banner, restore/reset/exit, 360/390/desktop |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
 | CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
@@ -287,7 +288,7 @@ fresh PostgreSQL 16 + role bootstrap + migrations passed
 uv run ruff format --check .         passed
 uv run ruff check .                  passed
 uv run mypy app                      passed (62 source files)
-uv run pytest -q                     217 passed, 1 third-party warning
+uv run pytest -q                     219 passed, 1 third-party warning
 python -m app.cli.demo_cleanup       sanitized deleted=0 result, exit 0
 ```
 
@@ -307,6 +308,35 @@ The 35 new tests cover:
 - concurrent issuance preserving the per-IP limit.
 
 `DEMO_ENABLED` remains false in normal defaults. No frontend demo mode, browser token storage, public entry, scheduler, or demo business-data endpoint was added. ADR 0019 remains **Proposed** and Phase 3 remains **In progress**.
+
+### Phase 3C demo frontend (23 December 2026)
+
+Observed locally:
+
+```text
+backend pytest -q                    219 passed, 1 third-party warning
+frontend Vitest                     86 passed (12 files)
+frontend production build           passed
+Playwright normal + demo            16 passed (normal intercepted identity API; demo real backend/PostgreSQL)
+scripts/check.sh                    all backend + frontend checks passed
+```
+
+Phase 3C adds frontend unit/service and browser coverage for:
+
+- independent normal/demo environment parsing and demo without Supabase;
+- single-credential API headers, anonymous issuance, and conflicting-header stripping;
+- `sessionStorage`-only token storage with no localStorage writes;
+- hash/token non-exposure in service return values and logs;
+- issue, restore, invalid/expired/revoked handling, reset replacement, and exit clearing;
+- demo-mode routing, persistent synthetic banner, backend-pending demo screens, and safe Settings;
+- 503/429 demo-entry error messages without internal SQL text;
+- normal authentication regression coverage.
+
+The Playwright `demo` project runs against a real local FastAPI backend and PostgreSQL, uses a demo-only Vite server with no Supabase configuration, and captures 360/390/desktop evidence in [`docs/evidence/phase3c/`](evidence/phase3c/README.md). The normal project remains on the test-only Supabase-compatible harness.
+
+Evidence screenshots: desktop demo overview/Students, 390px overview after reload, 360px Students, and expired-token sign-in notice.
+
+`DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` remain false by default. ADR 0019 remains **Proposed** and Phase 3 remains **In progress**.
 
 ### Phase 3 execution (23 December 2026)
 

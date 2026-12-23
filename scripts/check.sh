@@ -72,6 +72,11 @@ echo "==> Frontend: production build"
 npm run build
 
 echo "==> Frontend: browser tests"
+# Playwright starts a real demo backend, so pass the configured database URLs
+# through to its web-server environment. Production secrets are not involved.
+export DATABASE_URL="$(cd "$ROOT_DIR/backend" && uv run python -c 'from app.core.config import get_settings; print(get_settings().database_url or "")')"
+export MIGRATION_DATABASE_URL="$(cd "$ROOT_DIR/backend" && uv run python -c 'from app.core.config import get_settings; print(get_settings().migration_database_url or "")')"
+export DEMO_CLEANUP_DATABASE_URL="$(cd "$ROOT_DIR/backend" && uv run python -c 'from app.core.config import get_settings; print(get_settings().demo_cleanup_database_url or "")')"
 if ! npx playwright --version >/dev/null 2>&1; then
   echo "ERROR: Playwright is not installed in the frontend workspace." >&2
   exit 1
