@@ -111,3 +111,56 @@ class FeeStructureListResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+MaterializationSkippedReason = Literal["inactive", "custom"]
+
+
+class MaterializedObligationResponse(BaseModel):
+    id: uuid.UUID
+    fee_structure_id: uuid.UUID
+    student_id: uuid.UUID
+    period_start: date
+    period_end: date
+    due_date: date
+    amount_paise: int
+    lifecycle_status: Literal["active"]
+
+
+class MaterializationExistingPeriodResponse(BaseModel):
+    status: Literal["existing"] = "existing"
+    id: uuid.UUID
+    period_start: date
+    period_end: date
+    due_date: date
+    amount_paise: int
+    lifecycle_status: str
+
+
+class MaterializationCandidateResponse(BaseModel):
+    period_start: date
+    period_end: date
+    due_date: date
+
+
+class MaterializationOverlapResponse(BaseModel):
+    status: Literal["overlap_existing"] = "overlap_existing"
+    candidate: MaterializationCandidateResponse
+    conflicting_obligations: list[MaterializationExistingPeriodResponse]
+
+
+class MaterializationSummaryResponse(BaseModel):
+    inserted: int
+    existing: int
+    overlapping: int
+
+
+class FeeObligationMaterializationResponse(BaseModel):
+    policy_version: str
+    workspace_timezone: str
+    operation_id: uuid.UUID
+    skipped_reason: MaterializationSkippedReason | None
+    inserted_obligations: list[MaterializedObligationResponse]
+    existing_periods: list[MaterializationExistingPeriodResponse]
+    overlapping_periods: list[MaterializationOverlapResponse]
+    summary: MaterializationSummaryResponse

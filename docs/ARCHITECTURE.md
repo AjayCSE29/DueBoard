@@ -1,7 +1,7 @@
 # DueBoard — Architecture
 
-**Version:** 0.7 (Phase 4C)
-**Status:** Phase 3 shell/demo mode remains in progress and isolated. Phase 4A adds the workspace-scoped student management domain and API; Phase 4B integrates the Students screen with that API through the existing shell, React Query, Zod contracts, role-aware controls, dialogs and toast patterns; Phase 4C adds the workspace-scoped recurring fee-structure management API. Obligation materialization, payments, reconciliation, reports and AI remain later milestones. See [`ROADMAP.md`](ROADMAP.md).
+**Version:** 0.8 (Phase 4E)
+**Status:** Phase 3 shell/demo mode remains in progress and isolated. Phase 4A adds the workspace-scoped student management domain and API; Phase 4B integrates the Students screen with that API through the existing shell, React Query, Zod contracts, role-aware controls, dialogs and toast patterns; Phase 4C adds the workspace-scoped recurring fee-structure management API; Phase 4D records the accepted period contract; Phase 4E adds user-triggered current-plus-next obligation materialization with overlap and reactivation safeguards. Payments, obligation lifecycle mutations, historical backfill, reconciliation, reports and AI remain later milestones. See [`ROADMAP.md`](ROADMAP.md).
 
 ## 1. Principles
 
@@ -63,7 +63,7 @@ DueBoard/
         health.py      /health/live and /health/ready
         v1/identity.py me, memberships, workspace access/creation
         v1/students.py workspace-scoped student management
-        v1/fee_structures.py workspace-scoped recurring fee structures
+        v1/fee_structures.py workspace-scoped recurring fee structures and materialization
       auth/
         jwt.py         JWKS verification, cache, key rotation
         dependencies.py bearer/current-user dependencies
@@ -83,7 +83,7 @@ DueBoard/
       domain/
         identity/      workspaces, memberships, capabilities, service
         students/      student model and service
-        fees/          fee-structure model/service plus obligation lifecycle model
+        fees/          fee-structure and obligation models, period calculator, materialization service
         imports/       statement imports and imported transactions
         reconciliation/ candidates
         payments/      allocations and receipts
@@ -111,10 +111,12 @@ backend/app/
   worker/              outbox consumer
 ```
 
-Fee obligations, payments, statement parsing, reconciliation, reminder, report, and AI
-**APIs do not exist yet**; their tables exist to lock constraints and isolation before workflows
-are implemented. Phase 3 renders honest backend-pending states for those areas. Phase 4C
-implements only recurring fee-structure templates; it never materializes obligations.
+Payments, statement parsing, reconciliation, reminder, report, and AI **APIs do not exist yet**;
+their tables exist to lock constraints and isolation before workflows are implemented. Phase 3
+renders honest backend-pending states for those areas. Phase 4C implements recurring
+fee-structure templates. Phase 4E adds user-triggered materialization of the current and next
+complete calendar period; obligation lifecycle mutations and historical backfill remain later
+milestones.
 
 ### Module boundaries
 
@@ -154,8 +156,8 @@ Rules:
 - `domain/students/` implements the workspace-scoped student service: filtered/paginated listing, get, create, partial update, archive and restore. Mutations require `MANAGE_STUDENTS`; reads require `VIEW_WORKSPACE`. Every successful mutation appends an audit event in the same transaction with field-name metadata only. Archive/restore lock the student row with `SELECT ... FOR UPDATE` before checking lifecycle state, so concurrent duplicates serialize to one transition and one audit event. Pagination rejects offsets outside PostgreSQL's representable range.
 - Migration `0002_identity_schema` creates all 16 tables, composite workspace foreign keys, the derived settlement view, RLS on every table, append-only audit permissions, and explicit app-role grants.
 - Migration `0004_demo_authorization` adds the ADR 0019 database boundary: immutable `demo.v1` template, demo session/rate tables, four dedicated roles, fixed-search-path `SECURITY DEFINER` functions, demo-only RLS policies, and explicit grants. Migration `0005_demo_session_hardening` adds database-enforced rate ceilings and removes caller-supplied cleanup time. Phase 3B adds the demo session API and a bounded cleanup CLI; Phase 3C adds the isolated frontend demo mode. `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` default to false, so no demo path is exposed in normal configuration.
-- Phase 4A adds the student management API. Phase 4C adds the recurring fee-structure management API: filtered/paginated listing, get, create, partial update, activate and deactivate. Fee obligations, payments, balances, imports, reconciliation, receipts, reminders, reports and AI APIs do not exist yet.
-- `domain/fees/` separates the recurring template (`fee_structures`) from individual obligations (`fee_obligations`). Fee-structure mutations require `MANAGE_FEES`, lock the row before update/transition, validate the resulting complete structure, and append exactly one same-transaction audit event per real change. No code in this milestone generates obligations, including for `monthly`, `quarterly`, or `custom` cadences; `custom` is an explicitly managed recurrence placeholder. The current specifications define no active-student precondition for activation, so activation only toggles `is_active`; archived students are not blocked by the existing contract.
+- Phase 4A adds the student management API. Phase 4C adds the recurring fee-structure management API: filtered/paginated listing, get, create, partial update, activate and deactivate. Phase 4E adds `POST /api/v1/workspaces/{id}/fee-structures/{fee_structure_id}/materialize`, which generates eligible current-plus-next obligations. Payments, balances, imports, reconciliation, receipts, reminders, reports and AI APIs do not exist yet.
+- `domain/fees/` separates the recurring template (`fee_structures`) from individual obligations (`fee_obligations`). Fee-structure mutations require `MANAGE_FEES`, lock the row before update/transition, validate the resulting complete structure, and append exactly one same-transaction audit event per real change. Materialization locks the same parent row, uses a pure `calendar-v1` period calculator, derives the workspace-local current date, skips partial/inactive/custom structures, applies the latest `fee_structure.activated` audit timestamp as the reactivation boundary, reports exact-existing and non-identical overlapping periods without modification, inserts only new periods with database conflict handling, snapshots integer paise, and audits only inserted obligations. Existing obligations are never rewritten or revived; settlement remains derived. `custom` remains an explicitly managed recurrence placeholder.
 
 ### 4.1 Layers
 
@@ -192,9 +194,10 @@ Public health endpoints bypass authentication by design. Identity endpoints are
 `POST`/`PATCH`/`DELETE` owner only), `/api/v1/workspaces/{id}/students`
 (`GET`/`POST`, `GET`/`PATCH /{student_id}`, `POST /{student_id}/archive`, `POST /{student_id}/restore`), and
 `/api/v1/workspaces/{id}/fee-structures` (`GET`/`POST`, `GET`/`PATCH /{fee_structure_id}`,
-`POST /{fee_structure_id}/activate`, `POST /{fee_structure_id}/deactivate`).
+`POST /{fee_structure_id}/activate`, `POST /{fee_structure_id}/deactivate`,
+`POST /{fee_structure_id}/materialize`).
 Student reads require `VIEW_WORKSPACE`; student writes require `MANAGE_STUDENTS` (owner/admin/tutor).
-Fee-structure reads require `VIEW_WORKSPACE`; writes require `MANAGE_FEES` (owner/admin/tutor).
+Fee-structure reads require `VIEW_WORKSPACE`; writes and materialization require `MANAGE_FEES` (owner/admin/tutor).
 The verified JWT subject and database membership record are the only authorization inputs. A workspace
 ID in the path is validated against membership; header/body workspace IDs never grant access. API
 authorization is authoritative; RLS is defense in depth.
@@ -258,7 +261,9 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 
 ### 4.4 Financial state machine
 
-**Fee structure:** a recurring template with `is_active` lifecycle. Create defaults to active; activate/deactivate are idempotent and audit only actual transitions. Editing or deactivating a structure never rewrites previously materialized obligations. Obligation generation is a separate, unimplemented milestone; `custom` cadence is not an automatic calendar schedule.
+**Fee structure:** a recurring template with `is_active` lifecycle. Create defaults to active; activate/deactivate are idempotent and audit only actual transitions. Editing or deactivating a structure never rewrites previously materialized obligations.
+
+**Fee obligation materialization:** user-triggered generation considers the workspace-local current calendar period plus the next. Monthly uses calendar months; quarterly uses calendar quarters; only complete periods inside `[start_date, end_date]` are eligible; no proration. Due dates use `due_day` in the period's first month. Custom structures are skipped. The latest `fee_structure.activated` audit timestamp converted to workspace time is the reactivation boundary, so inactive gaps are not automatically backfilled. Exact-existing periods are reported; non-identical overlaps for the same structure are reported and never inserted, split, or rewritten. The structured partial unique index plus `ON CONFLICT DO NOTHING` makes retries/concurrency safe. Each newly inserted obligation snapshots the structure amount, uses lifecycle `active`, and appends one same-transaction audit event.
 
 **Fee obligation:** persist lifecycle `active → waived/cancelled`; derive settlement `pending → partially_paid → paid` from posted allocations in the `fee_obligation_balances` view. No settlement status column exists. See ADR 0013.
 
@@ -271,6 +276,7 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 - The `idempotency_keys` table and unique allocation constraints exist in Phase 2.
 - Confirm/reject endpoints arrive in Phase 5 and will require an `Idempotency-Key` scoped to the workspace, written in the same transaction as the mutation.
 - Database uniqueness on allocation per transaction is the final guard.
+- Materialization uses the structured partial unique index on `(workspace_id, student_id, fee_structure_id, period_start, period_end)` plus `ON CONFLICT DO NOTHING`; the fee-structure row lock serializes edits and materialization for the same template.
 - Import commit will use an import ID plus terminal status to prevent double commit.
 
 ### 4.6 Background worker and outbox (Phase 7 target)
@@ -284,7 +290,7 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 
 ## 5. Frontend architecture
 
-### 5.0 Implemented foundation (Phase 3–4B)
+### 5.0 Implemented foundation (Phase 3–4E)
 
 - React 19 + Vite + strict TypeScript single-page app. React Router 7 handles `/sign-in`, `/overview`, `/students`, `/fee-ledger`, `/reconciliation`, `/reminders`, `/reports`, `/settings`, `/` redirect and not-found routes.
 - Desktop shell: sidebar with workspace selector, exact seven destinations, account menu. Mobile shell: top workspace selector, four bottom destinations, and an accessible More dialog containing Fee Ledger, Reminders, Reports, Settings and account/sign-out.
@@ -303,7 +309,7 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 
 ### 5.1 Remaining frontend work
 
-- Wire fee ledger, reconciliation, reminders and reports to real endpoints as they are implemented. The fee-structure template API exists, but obligation materialization, obligation listing and the Fee Ledger UI remain pending.
+- Wire fee ledger, reconciliation, reminders and reports to real endpoints as they are implemented. The fee-structure template and materialization APIs exist, but obligation listing/lifecycle actions and the Fee Ledger UI remain pending.
 - Complete demo security review and later-phase cleanup/business-data work before enabling public demo entry.
 - Add workspace settings editing when an update endpoint exists.
 - Add route-level code splitting if the >500 kB bundle warning becomes a measured problem.

@@ -1,7 +1,7 @@
 # DueBoard — Data Model
 
-**Version:** 0.4 (Phase 4C implemented)
-**Status:** Implemented by Alembic revisions through `0005_demo_session_hardening` and verified against PostgreSQL 16. Settlement is derived; see ADR 0013. RLS and composite tenant foreign keys are in place. Phase 4C uses the existing `fee_structures` schema without a new migration.
+**Version:** 0.5 (Phase 4E implemented)
+**Status:** Implemented by Alembic revisions through `0005_demo_session_hardening` and verified against PostgreSQL 16. Settlement is derived; see ADR 0013. RLS and composite tenant foreign keys are in place. Phase 4C and Phase 4E use the existing fee schema without a new migration.
 
 ## 1. Conventions
 
@@ -136,6 +136,23 @@ Index: `(workspace_id, lifecycle_status, due_date)`, `(workspace_id, student_id,
 | `settlement_status` | `pending`, `partially_paid`, or `paid`; lifecycle `waived`/`cancelled` overrides |
 
 The view uses `security_invoker = true`, so its base tables remain subject to the caller's RLS context. A candidate suggestion never changes lifecycle or settlement state. See ADR 0013.
+
+### 3.5.1 Fee-obligation materialization
+
+Phase 4E materializes obligations from active `monthly`/`quarterly` fee structures using the accepted policy in ADR 0020:
+
+- `calendar-v1` periods use inclusive calendar-month or calendar-quarter boundaries.
+- Only complete periods fully contained in `[start_date, end_date]` are generated; partial periods are skipped without proration.
+- The automatic horizon is the workspace-local current period plus the immediately following period. The workspace `timezone` determines "today"; an invalid timezone fails safely rather than falling back to UTC.
+- Monthly due dates use `due_day` in that month. Quarterly due dates use `due_day` in the first month of the quarter.
+- `custom` structures are never automatically materialized.
+- A fee-structure row lock serializes materialization, edits, activation changes, and other materialization requests for the same structure.
+- Exact existing structured periods are reported as `existing`; non-identical overlapping periods for the same `fee_structure_id` are reported as `overlap_existing` and are not inserted, split, prorated, or rewritten. Different structures for the same student may overlap intentionally.
+- A reactivation boundary is derived from the latest `fee_structure.activated` audit event converted to the workspace timezone; automatic generation considers only complete periods whose `period_start` is on or after that local date. If no activation event exists, `start_date` remains the boundary.
+- Each inserted obligation snapshots the structure's current integer `amount_paise`, sets `lifecycle_status = active`, leaves `waived_reason` null, and writes one `fee_obligation.materialized` audit event in the same transaction.
+- The structured partial unique index remains the final duplicate guard. `INSERT ... ON CONFLICT DO NOTHING` handles retries/concurrency; existing rows are never updated or revived.
+- Existing obligations with a different amount, or with `waived`/`cancelled` lifecycle, remain unchanged. Settlement remains derived through `fee_obligation_balances`; no settlement column is written.
+- Historical backfill, obligation lifecycle mutations, payments, allocations, workers, and frontend Fee Ledger behavior are not implemented in Phase 4E.
 
 ### 3.6 `statement_imports`
 

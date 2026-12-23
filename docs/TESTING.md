@@ -1,7 +1,7 @@
 # DueBoard — Testing Strategy
 
-**Version:** 0.7 (Phase 4C)
-**Status:** Backend identity/RLS/security, demo lifecycle, student management API, the student management frontend, and the fee-structure management API are implemented and executed locally. Fee obligation materialization, payments, imports, reconciliation, reports and the remaining frontend financial screens remain later milestones. Live Supabase verification was not possible.
+**Version:** 0.8 (Phase 4E)
+**Status:** Backend identity/RLS/security, demo lifecycle, student management API, the student management frontend, the fee-structure management API, and fee-obligation materialization are implemented and executed locally. Payments, imports, reconciliation, reports, obligation lifecycle mutations, historical backfill, and the remaining frontend financial screens remain later milestones. Live Supabase verification was not possible.
 
 ## 1. Principles
 
@@ -215,10 +215,11 @@ A change is mergeable only when:
 | Student management API | Complete locally | 35 API/domain/RLS/concurrency tests: CRUD, phone validation, archive/restore locking, filters/search/pagination/offset bounds, role matrix, cross-workspace denial, audit integrity/privacy/rollback, direct `dueboard_app` isolation |
 | Student management frontend | Complete locally | 127 Vitest and 27 Playwright tests overall; student-specific contracts, query keys/params, loading/empty/error, search/filter/pagination, create/edit/clear, details, archive/restore, roles, workspace switching, demo isolation, 360/390/desktop |
 | Fee structure management API | Complete locally | 65 API/domain/RLS/concurrency tests: CRUD, cadence/date/paise validation, filters/pagination/offset bounds, protected fields, role matrix, cross-workspace and forged-workspace denial, audit integrity/privacy/rollback, idempotent transitions, row-lock concurrency, direct `dueboard_app` RLS and cross-workspace student FK rejection |
+| Fee obligation materialization | Complete locally | 58 tests: 32 pure period-calculation cases plus 26 PostgreSQL service/API/RLS/concurrency cases covering calendar months/quarters, leap years, partial periods, horizon, due dates, custom/inactive skips, retries, amount/waived/cancelled preservation, cadence-change overlaps, reactivation boundaries/timezone, audit privacy/rollback, roles, forged input, invalid timezone, direct `dueboard_app` RLS and `NOBYPASSRLS` |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
 | CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
-| Financial workflows | Deferred to Phases 4–8 | — |
+| Financial workflows | Partial | Fee-obligation materialization implemented; payments, allocations, reconciliation, obligation lifecycle actions, reports, and historical backfill deferred to later phases |
 | Frontend shell and student management | Complete locally | 127 Vitest tests, 27 Playwright tests, production build |
 | Browser verification | Complete locally | 12 Playwright tests at 360/390/desktop; evidence in `docs/evidence/phase3/` |
 | Public demo entry | **Blocked** | No safe backend demo authorization boundary; no bypass implemented |
@@ -369,6 +370,28 @@ Phase 4B adds student contracts, React Query hooks, form/dialog components and a
 - Playwright list/search, filters, create, edit/clear, details, archive/restore, viewer, API failure retry, demo isolation and 360/390/desktop overflow checks.
 
 Evidence: `docs/evidence/phase4b/`. Phase 4 remains in progress; fee/payment/reconciliation/report workflows remain deferred.
+
+### Phase 4E fee-obligation materialization (23 December 2026)
+
+Observed locally:
+
+```text
+backend pytest -q                    377 passed, 1 third-party warning
+backend Ruff format/lint             passed
+backend mypy app                     passed (70 source files)
+alembic check                        no drift
+```
+
+Phase 4E adds 58 tests: 32 pure period-calculation cases and 26 PostgreSQL service/API/RLS/concurrency cases covering:
+
+- calendar monthly and quarterly boundaries, all month lengths, leap-year February, quarter/year boundaries, monthly/quarterly due dates, start-on-first, mid-month/mid-quarter starts, mid-period ends, exact-boundary ends, open-ended structures, current-plus-next horizon, custom cadence, and invalid inputs;
+- one obligation per eligible period, idempotent retries, differing existing amounts, existing waived/cancelled periods, monthly→quarterly and quarterly→monthly overlap reporting, inactive structures, reactivation mid-period, workspace-timezone conversion, and preservation of existing rows;
+- two independent concurrent materialization transactions producing one logical insertion per period and one audit event per inserted obligation, with no duplicate audit on retries;
+- audit failure rolling back all inserts; safe audit state with no student phone/email/guardian/notes;
+- owner/admin/tutor materialization, viewer 403, unauthenticated/demo-token rejection, foreign workspace/structure 404s, forged body fields ignored, and invalid workspace timezone failing with a safe 500;
+- direct `dueboard_app` RLS isolation with matching, missing, and foreign workspace context, `NOBYPASSRLS`, non-superuser execution, and cross-workspace visibility denial.
+
+No Alembic migration was added; the existing `fee_obligations` schema, constraints, composite foreign keys, and structured partial unique index are used unchanged. Historical backfill, obligation lifecycle mutations, payments, allocations, reconciliation, workers/schedulers, and Fee Ledger frontend work remain pending.
 
 ### Phase 4C fee-structure management API (23 December 2026)
 

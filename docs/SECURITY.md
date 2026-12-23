@@ -1,7 +1,7 @@
 # DueBoard — Security and Privacy
 
-**Version:** 0.6 (Phase 4C)
-**Status:** Backend authentication/RLS/audit controls, the isolated demo session boundary, the frontend normal/demo mode split, the workspace-scoped student management API, and the recurring fee-structure management API are implemented and tested. Student and fee-structure mutations are capability-gated, RLS-backed, and audited without student contact/guardian/note values. The demo remains disabled by default. Live Supabase JWKS and browser sign-in verification remain unavailable because no project credentials exist. Demo business-data APIs and other financial workflows remain later phases.
+**Version:** 0.7 (Phase 4E)
+**Status:** Backend authentication/RLS/audit controls, the isolated demo session boundary, the frontend normal/demo mode split, the workspace-scoped student management API, the recurring fee-structure management API, and fee-obligation materialization are implemented and tested. Student, fee-structure, and materialization mutations are capability-gated, RLS-backed, and audited without student contact/guardian/note values. The demo remains disabled by default. Live Supabase JWKS and browser sign-in verification remain unavailable because no project credentials exist. Demo business-data APIs and other financial workflows remain later phases.
 
 ## 1. Security objectives
 
@@ -82,6 +82,7 @@
 - Demo workspaces are excluded from every membership/role helper and from the self-membership policy. Demo rows are not reachable through ordinary tenant membership or a client-supplied workspace ID.
 - Phase 4A student routes require `VIEW_WORKSPACE` for reads and `MANAGE_STUDENTS` for create/update/archive/restore. Owner/admin/tutor may mutate; viewer is read-only; demo-token authentication is rejected. Foreign-workspace IDs and records return non-enumerating 404s. Audit events store field names/status only, never contact phone/email, guardian details or notes.
 - Phase 4C fee-structure routes require `VIEW_WORKSPACE` for reads and `MANAGE_FEES` for create/update/activate/deactivate. Owner/admin/tutor may mutate; viewer is read-only; demo-token authentication is rejected. Student references are resolved inside the authorized workspace and the composite foreign key rejects cross-workspace links. Foreign-workspace fee-structure IDs return a non-enumerating 404. Updates and lifecycle transitions use row locking; audit events store amount paise, cadence, due day, date range, active flag and changed field names only, with no student PII.
+- Phase 4E materialization (`POST /api/v1/workspaces/{workspace_id}/fee-structures/{fee_structure_id}/materialize`) requires `MANAGE_FEES`; owner/admin/tutor may trigger it, viewer receives 403, and unauthenticated/demo-token requests are rejected. Foreign workspaces/structures return non-enumerating 404s. The endpoint accepts no client amount, student, due date, period boundary, workspace ID, or `as_of_date`; it derives the local date from the authorized workspace timezone and fails safely on invalid timezone data. It locks the parent fee-structure row, scopes overlap checks to the same structure, snapshots integer paise, relies on the structured partial unique index plus conflict handling for retries, and writes one `fee_obligation.materialized` audit event per inserted obligation with no student PII. Existing, overlapping, inactive, custom, and no-op runs do not append materialization audit events.
 - `audit_events` is append-only for the runtime role: SELECT/INSERT only, no UPDATE/DELETE/TRUNCATE privileges and no update/delete policies.
 - Migrations use `dueboard_migrator`; seed/reset also runs as the maintenance role. The service-role key is not used for request-scoped authorization.
 - Isolation tests use the actual `dueboard_app` role and cover read, insert, update, delete, context reuse, demo hiding, and all tenant tables.
@@ -127,7 +128,7 @@
 - Composite foreign keys keep allocations, receipts, candidates, obligations, and reminders inside one workspace.
 - Obligation settlement is derived from posted allocations; no stored settlement status can drift.
 - Audit events are append-only for the runtime role; sequence allocation is advisory-locked per workspace.
-- No financial mutation endpoint exists yet. Candidate/workflow suggestions cannot mutate state because those workflows are not implemented.
+- Phase 4E adds the first financial mutation endpoint: user-triggered materialization of current-plus-next obligations. It writes only lifecycle `active`, never settlement state, never rewrites existing obligations, and uses the database unique index as the final duplicate guard. Candidate/workflow suggestions and AI still cannot mutate state.
 
 **Required in later phases:**
 
