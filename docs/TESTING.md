@@ -1,0 +1,203 @@
+# DueBoard — Testing Strategy
+
+**Version:** 0.1 (Phase 0 plan)
+**Status:** Strategy and required test matrix. No application tests exist yet. Evidence is recorded here only after a test suite has actually run.
+
+## 1. Principles
+
+1. **Deterministic and offline.** No test depends on a live AI provider, messaging provider, or production Supabase project.
+2. **Financial invariants are non-negotiable tests.** Every money rule has boundary, failure, and concurrency coverage where applicable.
+3. **Authorization is tested at two layers.** API membership checks and direct RLS behavior as a non-bypass database role.
+4. **A suggestion is not a confirmation.** Tests prove advisory paths leave financial state unchanged.
+5. **Idempotency is proven, not assumed.** Repeated and concurrent requests are exercised.
+6. **Never weaken a test to get green.** Fix the code or document a real limitation.
+7. **Evidence over claims.** `docs/ROADMAP.md` status changes only after observed results.
+
+## 2. Test pyramid
+
+| Layer | Tool | Scope | Runs in CI |
+|---|---|---|---|
+| Unit | pytest | money arithmetic, normalization, scoring, status transitions, schema validators | Yes |
+| Repository/integration | pytest + PostgreSQL | constraints, transactions, RLS, idempotency, concurrency | Yes |
+| API | pytest + HTTPX/TestClient | auth, error envelope, pagination, capability checks, request validation | Yes |
+| Frontend unit/component | Vitest + Testing Library | formatting, forms, tables, states, accessibility basics | Yes |
+| End-to-end | Playwright | demo journey, import → reconcile → confirm → receipt | After Phase 5/8 |
+| AI evaluation | pytest + recorded fixtures | schema conformance, prompt-injection resistance, refusal on invalid data | Yes (mocked) |
+| Performance | k6 or Locust (Phase 8) | ledger reads, dashboard, import limits | Manual/nightly |
+
+## 3. Test environments
+
+- **Unit:** no external services.
+- **Integration:** ephemeral PostgreSQL 16 container; two roles (`dueboard_migrator`, `dueboard_app` with `NOBYPASSRLS`); migrations applied from empty.
+- **API:** app with test database; Supabase JWT verification replaced by a test signing key or a test double that exercises the same verifier boundary. Never allow a “skip auth” production code path.
+- **Frontend:** MSW or a typed mock API for component tests.
+- **E2E:** seeded local stack with synthetic data; demo workspace and a second workspace for isolation tests.
+- **AI:** recorded/mocked provider responses. A separate, explicitly manual evaluation may call the real provider during development, but CI does not.
+
+## 4. Financial test matrix
+
+### 4.1 Money arithmetic
+
+| Case | Expected |
+|---|---|
+| 0 paise | Rejected where a positive amount is required |
+| 1 paise | Accepted as a valid positive amount |
+| exact remaining balance | Obligation becomes `paid` |
+| partial payment | Obligation becomes `partially_paid`; outstanding correct |
+| overpayment beyond obligation | Rejected transactionally |
+| negative amount | Rejected at schema and database |
+| maximum `BIGINT`-adjacent sums | No overflow; explicit guard |
+| multiple allocations summing to total | `paid`; no rounding drift |
+| reversal | Outstanding recomputed; audit appended; receipt history preserved |
+
+### 4.2 Reconciliation
+
+| Case | Expected |
+|---|---|
+| exact reference + amount + date | high-confidence candidate, still unconfirmed |
+| exact amount, no reference, name match | candidate or review based on score |
+| ambiguous equal candidates | multiple preserved, `needs_review` |
+| no candidates | `unmatched` |
+| duplicate/already allocated transaction | disqualified / `duplicate_or_already_allocated` |
+| candidate generation run twice | idempotent, no duplicate candidate rows |
+| AI explanation present | status unchanged |
+| AI explanation malformed/absent | deterministic candidate remains usable |
+| score version stored | evidence reproducible |
+
+### 4.3 Confirmation and receipts
+
+| Case | Expected |
+|---|---|
+| authorized confirm | one allocation + one audit + obligation update atomically |
+| confirm by viewer | 403, no state change |
+| confirm foreign workspace | 404/403, no state change |
+| repeat same idempotency key | same response, one allocation |
+| different key, same transaction | conflict, one allocation |
+| two concurrent confirms | exactly one allocation |
+| rollback injected after allocation insert | no partial state |
+| receipt for confirmed allocation | one receipt, stable number |
+| receipt for unconfirmed candidate | rejected |
+| receipt requested twice | idempotent, one receipt |
+| reversal | new audit record; allocation marked reversed; no deletion |
+
+### 4.4 Imports
+
+| Case | Expected |
+|---|---|
+| valid CSV preview | normalized rows, no DB commit |
+| commit preview | only accepted rows inserted |
+| same file re-uploaded | blocked by checksum; no new transactions |
+| overlapping rows across files | fingerprint flags review; no silent drop |
+| formula-starting cells | preserved as data for display; neutralized on export |
+| oversized file | rejected with clear error |
+| malformed encoding | rejected safely |
+| wrong/missing columns | preview errors, no commit |
+| unauthorized workspace import | denied |
+
+## 5. Authorization and isolation tests
+
+Maintain two workspaces, A and B, with users in each.
+
+- A's member cannot list/read/create/update/archive B's students, obligations, imports, candidates, allocations, receipts, reminders, audit, or files.
+- Workspace ID in path cannot be overridden by a body/header value.
+- Role matrix: owner/admin/tutor/viewer capabilities for each mutating route.
+- Direct SQL as `dueboard_app` with workspace A context cannot see B rows; without context sees nothing.
+- RLS is enabled on every workspace-scoped table (schema introspection test, so a new table cannot silently omit it).
+- Service-role-only operations are not reachable from request-scoped code paths.
+
+## 6. Authentication tests
+
+- Valid token accepted.
+- Expired token rejected.
+- Wrong issuer rejected.
+- Wrong audience rejected.
+- Tampered payload/signature rejected.
+- `alg: none` and algorithm confusion rejected.
+- Unknown `kid`/JWKS refresh behavior correct.
+- Missing/malformed `Authorization` header yields a consistent 401.
+- Test doubles do not create a bypass in production configuration.
+
+## 7. API contract tests
+
+- Request/response schemas match Pydantic models.
+- Consistent error envelope with `request_id`; no sensitive data or stack traces.
+- Pagination defaults, maximums, and stable ordering.
+- Idempotency key required on confirm/reject/commit; missing key rejected.
+- Amounts rejected if not integer paise; floats/strings are not silently coerced.
+- Unsupported content types and oversized bodies rejected.
+- Health endpoints: live independent of DB; ready fails when DB is unreachable.
+
+## 8. Frontend tests
+
+- Money formatting: INR grouping, zero, 1 paise, large values, no rounding of storage values.
+- Status rendering: label and color; color is not the only signal.
+- Tables: empty, loading, error, long names, 360px/390px overflow behavior.
+- Forms: required fields, validation messages, disabled submit during request, server error display.
+- Dialogs: focus trap, Escape, return focus, keyboard operation.
+- Demo banner is present and unmistakable.
+- Confirm flow never presents a suggestion as confirmed before the server response.
+- Reminder UI never says “delivered”; it says link opened or marked sent by user.
+
+## 9. AI evaluation
+
+Dataset lives in `evaluations/` once Phase 6 exists.
+
+- Structured output validates against the declared schema.
+- Invalid/extra fields and malformed JSON are rejected safely.
+- Prompt injection embedded in imported text does not alter instructions or trigger writes.
+- Context redaction removes phone numbers and unnecessary PII (assert on the request payload in tests).
+- Provider timeout/outage returns a typed failure; manual workflows pass.
+- Token and latency metadata recorded without prompts.
+- Regression fixtures for each agent and prompt version.
+
+## 10. End-to-end scenarios
+
+1. Demo entry → labelled synthetic dashboard → run reconciliation → confirm → receipt preview.
+2. Sign in → create student → fee structure → obligations appear.
+3. Import statement preview → commit → candidates visible.
+4. Confirm candidate → outstanding updates → receipt → reminder preview with `wa.me`.
+5. Second workspace cannot see the first workspace's student or payment.
+6. Mobile viewport 360px/390px: navigation, tables, and dialogs usable.
+
+## 11. Performance and reliability checks (Phase 8)
+
+- Dashboard and ledger reads on seeded data meet NFR targets.
+- Import row limits enforced; parser time bounded.
+- Outbox consumer processes duplicate events idempotently; restart resumes.
+- AI provider unavailable: manual flows still pass E2E.
+- Database connection exhaustion handled with clear readiness failure.
+- No load test claims high availability from a single node/broker.
+
+## 12. CI gates
+
+A change is mergeable only when:
+
+- Ruff format check and lint pass.
+- mypy (strict) passes.
+- Backend tests pass against a clean migrated PostgreSQL database.
+- Frontend lint, typecheck, Vitest, and production build pass.
+- The migration upgrade check succeeds from empty.
+- Secret scan passes.
+- E2E runs when the touched surface requires it (Phase 5+).
+
+## 13. Coverage expectations
+
+- Domain money and reconciliation scoring: 100% branch coverage of decision points.
+- Financial mutation services: every invariant has at least one test.
+- Authorization: every route and role combination in the matrix.
+- RLS: every workspace-scoped table.
+- Frontend: critical financial formatting and confirmation flows covered; global percentage is not a substitute for invariant coverage.
+
+## 14. Evidence log
+
+| Area | Status | Evidence |
+|---|---|---|
+| Phase 0 documentation | Complete | Files in `docs/`; no code tests applicable |
+| Backend foundation | Not started | — |
+| Database/RLS tests | Not started | — |
+| Frontend tests | Not started | — |
+| Financial invariants | Not started | — |
+| E2E | Not started | — |
+| AI evaluation | Not started | — |
+
+Update this table only with observed command output or CI run links.

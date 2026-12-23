@@ -1,0 +1,27 @@
+# Architecture Decision Records
+
+ADRs capture choices that are costly to reverse. Each record states context, decision, consequences, and alternatives. Superseding a decision requires a new ADR, not an edit that hides history.
+
+| ADR | Title | Status | Date |
+|---|---|---|---|
+| [0001](0001-modular-monolith.md) | Modular monolith and repository layout | Accepted | 2026-12-23 |
+| [0002](0002-react-vite-spa.md) | React 19 + Vite SPA instead of Next.js | Accepted | 2026-12-23 |
+| [0003](0003-integer-paise-money.md) | Money as integer paise | Accepted | 2026-12-23 |
+| [0004](0004-supabase-auth-workspace-authz.md) | Supabase Auth with server-authoritative workspace authorization | Accepted | 2026-12-23 |
+| [0005](0005-postgres-outbox.md) | PostgreSQL transactional outbox; no Kafka or Valkey in MVP | Accepted | 2026-12-23 |
+| [0006](0006-ai-bounded-assistant.md) | AI as a bounded, server-only assistant | Accepted | 2026-12-23 |
+| [0007](0007-human-confirmation-idempotency.md) | Human confirmation with atomic idempotent mutation | Accepted | 2026-12-23 |
+| [0008](0008-deployment-topology.md) | Vercel + Railway + Supabase deployment topology | Accepted | 2026-12-23 |
+| [0009](0009-statement-dedup.md) | Statement dedupe by file checksum and row fingerprints | Accepted | 2026-12-23 |
+
+## When to add an ADR
+
+Add one when a decision:
+
+- changes a financial invariant or transaction boundary;
+- changes authentication, authorization, or encryption;
+- adds infrastructure or a stateful dependency;
+- changes the deployment topology or data retention;
+- constrains future module design.
+
+Do not use ADRs for routine implementation details.
