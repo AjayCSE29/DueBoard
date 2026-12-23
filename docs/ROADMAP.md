@@ -1,6 +1,6 @@
 # DueBoard — Roadmap
 
-**Version:** 0.7
+**Version:** 0.8
 **Last updated:** 23 December 2026
 **Rule:** Status changes only after the acceptance criteria are met by working code and observed checks. A feature is not “done” because it is planned or scaffolded.
 
@@ -12,7 +12,7 @@
 | 1 | Engineering foundation | **Complete** | Phase 0 |
 | 2 | Database and identity | **Complete** — live Supabase verification still unverified | Phase 1 |
 | 3 | Frontend | In progress — shell/auth/routes/workspace flows verified; demo blocked; financial APIs pending | Phase 1, Phase 2 API |
-| 4 | Core financial operations | In progress — student management API/frontend, fee-structure API, and fee-obligation materialization implemented; payments/lifecycle/backfill pending | Phase 2, Phase 3 shell |
+| 4 | Core financial operations | In progress — students, fee structures, materialization, and read-only obligation ledger implemented; payments/lifecycle/backfill pending | Phase 2, Phase 3 shell |
 | 5 | Reconciliation | Not started | Phase 4 |
 | 6 | AI | Not started | Phase 5, provider credentials |
 | 7 | Notifications and reports | Not started | Phase 4, Phase 5 |
@@ -198,7 +198,7 @@ A Phase 3 authorization/access implementation must not be described as a complet
 
 ## Phase 4 — Core financial operations
 
-**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API; Phase 4B integrates the Students screen with the real API; Phase 4C implements the workspace-scoped recurring fee-structure management API. Phase 4D records the approved fee-obligation period semantics and materialization contract in ADR 0020. Phase 4E implements user-triggered materialization of the current and next complete calendar periods, with an overlap safeguard and audit-derived reactivation boundary. Historical backfill, obligation lifecycle actions, payments, totals, reports and the remaining frontend financial workflows remain pending. The phase is not complete.
+**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API; Phase 4B integrates the Students screen with the real API; Phase 4C implements the workspace-scoped recurring fee-structure management API. Phase 4D records the approved fee-obligation period semantics and materialization contract in ADR 0020. Phase 4E implements user-triggered materialization of the current and next complete calendar periods, with an overlap safeguard and audit-derived reactivation boundary. Phase 4F adds read-only obligation list/detail APIs backed by the PostgreSQL settlement view, hardens activation timestamp ordering, and reports partial-period skip reasons. Historical backfill, obligation lifecycle actions, payments, totals, reports and the remaining frontend financial workflows remain pending. The phase is not complete.
 
 **Goal:** Students, fees, obligations, payments, balances, and audit — correct and tested.
 
@@ -209,7 +209,7 @@ A Phase 3 authorization/access implementation must not be described as a complet
 - **Phase 4C implemented:** Recurring fee-structure list/get/create/partial-update/activate/deactivate API with integer-paise validation, same-workspace student checks, capability authorization, RLS-backed access, row locking for updates/transitions, and same-transaction audit events. Obligation materialization is not implemented.
 - **Phase 4D design:** Fee-obligation period semantics and materialization contract recorded in [ADR 0020](DECISIONS/0020-fee-obligation-period-semantics.md), now accepted.
 - **Phase 4E implemented:** User-triggered `POST /api/v1/workspaces/{workspace_id}/fee-structures/{fee_structure_id}/materialize` generates the current and next complete calendar periods for monthly/quarterly structures using the authorized workspace timezone. It acquires a parent fee-structure row lock, skips inactive/custom structures, applies an audit-derived reactivation boundary, reports exact-existing and non-identical overlapping periods without modifying them, copies the current amount into new obligations, uses database-enforced idempotency, and writes one same-transaction audit event per inserted obligation. No historical backfill, worker, scheduler, lifecycle mutation, payment, or frontend work is included.
-- Obligation listing/filtering, waiver/cancel with audit.
+- **Phase 4F implemented:** Read-only `GET /api/v1/workspaces/{workspace_id}/fee-obligations` and `GET /{obligation_id}` return lifecycle and PostgreSQL-derived settlement values from `fee_obligation_balances`, joined to student name/status. Filters cover student, lifecycle, settlement, due-date range, and student status; pagination is bounded and stable. Materialization now orders activation events by audit sequence, records new activation timestamps with PostgreSQL `clock_timestamp()` after the row lock, and reports partial first/last periods with explicit reasons. Waiver/cancel mutation endpoints remain pending.
 - Manual payment recording path with `origin = manual`, producing the same allocation/audit/outbox semantics as a confirmed statement match and never labelled as bank-verified.
 - Derived outstanding/paid/overdue calculations and reporting queries.
 - Audit event listing and filtering.
@@ -218,10 +218,10 @@ A Phase 3 authorization/access implementation must not be described as a complet
 ### Acceptance criteria
 
 1. Boundary tests for 0, 1 paise, exact balance, partial, over-allocation, negative, and large values pass. **Met for Phase 4C fee-structure amount validation and Phase 4E materialization amount snapshots; allocation boundaries remain pending.**
-2. Obligation status is derived from posted allocations; no client can set it directly. **Met: Phase 4E writes only lifecycle `active`; settlement remains in `fee_obligation_balances`.**
+2. Obligation status is derived from posted allocations; no client can set it directly. **Met: Phase 4E writes only lifecycle `active`; Phase 4F reads settlement exclusively from `fee_obligation_balances`.**
 3. Every financial mutation appends an audit event in the same transaction. **Met for Phase 4E materialization inserts.**
 4. Waiver/cancel/reversal append history; nothing is silently rewritten. **Not met; lifecycle mutation endpoints remain pending. Phase 4E never rewrites or revives existing obligations.**
-5. Cross-workspace access is denied with tests. **Met for Phase 4A student routes, Phase 4C fee-structure routes, and Phase 4E materialization.**
+5. Cross-workspace access is denied with tests. **Met for Phase 4A student routes, Phase 4C fee-structure routes, Phase 4E materialization, and Phase 4F obligation reads.**
 6. UI totals match server-derived values on seeded data. **Not met; no financial totals UI exists yet. Student management is integrated but exposes no totals.**
 7. No floats appear in storage, schemas, or authoritative arithmetic. **Met for Phase 4C fee-structure validation and Phase 4E materialization, which copies integer paise without arithmetic.**
 
@@ -275,6 +275,17 @@ A Phase 3 authorization/access implementation must not be described as a complet
 - Tests: 32 pure period-calculation cases and 26 PostgreSQL integration/API/RLS/concurrency cases.
 - No migration was required; the existing `fee_obligations` schema, constraints, composite foreign keys, and RLS policies are used unchanged.
 - Historical backfill, obligation listing/lifecycle actions, payments, allocations, reconciliation, reports, workers/schedulers, and Fee Ledger frontend work remain pending.
+
+### Phase 4F evidence
+
+- `GET /api/v1/workspaces/{workspace_id}/fee-obligations` supports `student_id`, `lifecycle_status`, `settlement_status`, `due_from`, `due_to`, `student_status`, `page`, and `page_size` filters with defaults `all` for the status filters and page size 25 (max 100).
+- `GET /api/v1/workspaces/{workspace_id}/fee-obligations/{obligation_id}` returns the same authoritative fields, with non-enumerating 404s for missing and foreign-workspace IDs.
+- Responses join `fee_obligation_balances` (security-invoker view) to students for name/status and return no student phone/email/guardian/notes. `paid_paise`, `outstanding_paise`, and `settlement_status` come only from the view.
+- List/detail tests create real posted allocations and verify pending, partially paid, paid, waived, and cancelled settlement values with exact integer paise; list, detail, and direct view reads agree.
+- Owner/admin/tutor/viewer can read; unauthenticated and demo-token requests are rejected; forged workspace query parameters do not authorize access; RLS/`NOBYPASSRLS` is verified with the real `dueboard_app` role and missing/foreign workspace context.
+- Phase 4E hardening orders reactivation by audit sequence, records new activation timestamps with `clock_timestamp()` after the fee-structure row lock, and returns partial-period skip explanations (`partial_start`, `partial_end`, `partial_start_and_end`) without inserting or auditing them.
+- Tests: 24 Phase 4F tests (12 ledger API, 5 pure partial-period cases, 7 materialization hardening/partial cases). Total backend suite: 401.
+- No migration was required; existing indexes, the security-invoker view, and its grants are used unchanged.
 
 ## Phase 5 — Reconciliation
 

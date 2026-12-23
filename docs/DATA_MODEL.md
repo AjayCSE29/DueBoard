@@ -1,7 +1,7 @@
 # DueBoard — Data Model
 
-**Version:** 0.5 (Phase 4E implemented)
-**Status:** Implemented by Alembic revisions through `0005_demo_session_hardening` and verified against PostgreSQL 16. Settlement is derived; see ADR 0013. RLS and composite tenant foreign keys are in place. Phase 4C and Phase 4E use the existing fee schema without a new migration.
+**Version:** 0.6 (Phase 4F implemented)
+**Status:** Implemented by Alembic revisions through `0005_demo_session_hardening` and verified against PostgreSQL 16. Settlement is derived; see ADR 0013. RLS and composite tenant foreign keys are in place. Phases 4C–4F use the existing fee schema without a new migration.
 
 ## 1. Conventions
 
@@ -142,17 +142,28 @@ The view uses `security_invoker = true`, so its base tables remain subject to th
 Phase 4E materializes obligations from active `monthly`/`quarterly` fee structures using the accepted policy in ADR 0020:
 
 - `calendar-v1` periods use inclusive calendar-month or calendar-quarter boundaries.
-- Only complete periods fully contained in `[start_date, end_date]` are generated; partial periods are skipped without proration.
+- Only complete periods fully contained in `[start_date, end_date]` are generated; partial periods are skipped without proration. The materialization response reports partial first/last periods with `partial_start`, `partial_end`, or `partial_start_and_end` reasons.
 - The automatic horizon is the workspace-local current period plus the immediately following period. The workspace `timezone` determines "today"; an invalid timezone fails safely rather than falling back to UTC.
 - Monthly due dates use `due_day` in that month. Quarterly due dates use `due_day` in the first month of the quarter.
 - `custom` structures are never automatically materialized.
 - A fee-structure row lock serializes materialization, edits, activation changes, and other materialization requests for the same structure.
 - Exact existing structured periods are reported as `existing`; non-identical overlapping periods for the same `fee_structure_id` are reported as `overlap_existing` and are not inserted, split, prorated, or rewritten. Different structures for the same student may overlap intentionally.
-- A reactivation boundary is derived from the latest `fee_structure.activated` audit event converted to the workspace timezone; automatic generation considers only complete periods whose `period_start` is on or after that local date. If no activation event exists, `start_date` remains the boundary.
+- A reactivation boundary is derived from the latest `fee_structure.activated` audit event (ordered by append-only audit `sequence`) converted to the workspace timezone; automatic generation considers only complete periods whose `period_start` is on or after that local date. If no activation event exists, `start_date` remains the boundary. New activation events capture PostgreSQL `clock_timestamp()` after the fee-structure row lock, so a transaction waiting across a local date boundary records the actual event time rather than transaction-start `now()`.
 - Each inserted obligation snapshots the structure's current integer `amount_paise`, sets `lifecycle_status = active`, leaves `waived_reason` null, and writes one `fee_obligation.materialized` audit event in the same transaction.
 - The structured partial unique index remains the final duplicate guard. `INSERT ... ON CONFLICT DO NOTHING` handles retries/concurrency; existing rows are never updated or revived.
 - Existing obligations with a different amount, or with `waived`/`cancelled` lifecycle, remain unchanged. Settlement remains derived through `fee_obligation_balances`; no settlement column is written.
 - Historical backfill, obligation lifecycle mutations, payments, allocations, workers, and frontend Fee Ledger behavior are not implemented in Phase 4E.
+
+### 3.5.2 Fee-obligation ledger read model
+
+Phase 4F exposes read-only obligation list/detail queries over the existing `fee_obligation_balances` security-invoker view:
+
+- The view remains the sole authoritative source for `paid_paise`, `outstanding_paise`, and `settlement_status`; no settlement value is stored or recalculated in Python.
+- List/detail queries join the view to `students` for `student_name` and `student_status` and never select phone, email, guardian, or notes.
+- List filters cover student ID, lifecycle status, view-derived settlement status, inclusive due-date range, and student status. Archived students' obligations are visible by default.
+- Pagination is bounded, offset-validated, and ordered by `due_date`, `period_start`, `obligation_id`.
+- Because the view is `security_invoker = true`, base-table and student RLS apply to the runtime `dueboard_app` role. There is no settlement cache or duplicate stored status.
+- Existing indexes support workspace/due/lifecycle, workspace/student/due, the structured/ad-hoc uniqueness rules, and allocation-by-obligation/status reads. No migration was added for Phase 4F.
 
 ### 3.6 `statement_imports`
 

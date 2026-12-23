@@ -18,7 +18,8 @@ from app.domain.fees.models import FeeObligation, FeeStructure
 from app.domain.fees.periods import (
     PERIOD_POLICY_VERSION,
     FeePeriod,
-    calculate_candidate_periods,
+    PartialPeriod,
+    calculate_periods,
 )
 from app.domain.identity.capabilities import require_capability
 
@@ -60,6 +61,7 @@ class MaterializationResult:
     inserted: list[InsertedObligation]
     existing: list[ExistingObligation]
     overlaps: list[OverlapConflict]
+    partial_periods: list[PartialPeriod]
 
 
 def _workspace_zone(timezone: str) -> ZoneInfo:
@@ -116,7 +118,7 @@ def _latest_activation_date(
             AuditEvent.entity_id == fee_structure_id,
             AuditEvent.action == "fee_structure.activated",
         )
-        .order_by(AuditEvent.created_at.desc(), AuditEvent.sequence.desc())
+        .order_by(AuditEvent.sequence.desc())
         .limit(1)
     )
     if event is None:
@@ -260,6 +262,7 @@ def _empty_result(
         inserted=[],
         existing=[],
         overlaps=[],
+        partial_periods=[],
     )
 
 
@@ -305,7 +308,7 @@ def materialize_fee_obligations(
         effective_start = activation_date
 
     try:
-        candidate_periods = calculate_candidate_periods(
+        period_calculation = calculate_periods(
             cadence=structure.cadence,
             start_date=effective_start,
             end_date=structure.end_date,
@@ -318,6 +321,7 @@ def materialize_fee_obligations(
             "invalid_fee_structure",
             "The fee structure recurrence values are invalid.",
         ) from exc
+    candidate_periods = period_calculation.periods
 
     existing_rows = _existing_obligations(
         session,
@@ -400,4 +404,5 @@ def materialize_fee_obligations(
         inserted=inserted,
         existing=existing,
         overlaps=overlaps,
+        partial_periods=period_calculation.partial_periods,
     )
