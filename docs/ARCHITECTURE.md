@@ -1,7 +1,7 @@
 # DueBoard — Architecture
 
-**Version:** 0.1 (Phase 0 plan)
-**Status:** Target architecture. Nothing described here is implemented until the corresponding roadmap phase is marked complete. See [`ROADMAP.md`](ROADMAP.md).
+**Version:** 0.2 (Phase 1)
+**Status:** Phase 1 foundation is implemented: frontend boot shell, FastAPI application, typed configuration, database module, health endpoints, request IDs, error envelope, PostgreSQL development roles, and an empty Alembic baseline. Domain, authentication, and reconciliation sections remain target architecture for later phases. See [`ROADMAP.md`](ROADMAP.md).
 
 ## 1. Principles
 
@@ -40,33 +40,55 @@
 
 External services: Supabase (PostgreSQL, Auth, Storage), DeepSeek through the JarvisLabs Token Factory, Vercel, Railway, GitHub. WhatsApp is reached only through a prefilled `wa.me` link in the MVP; no delivery API is integrated.
 
-## 3. Repository structure (target)
+## 3. Repository structure
+
+Implemented in Phase 1:
 
 ```
 DueBoard/
   frontend/
     src/
-      app/            router, providers, layouts
-      components/     design-system and shared UI
-      features/       students, fees, reconciliation, imports, reminders, reports, settings
-      lib/            api client, auth, formatting, validation
-    tests/
+      App.tsx          minimal boot shell, no product screens
+      lib/money.ts     tested integer-paise display boundary
+      main.tsx
+    eslint.config.js
+    vite.config.ts
   backend/
     app/
-      api/v1/         routers only; no business logic
-      core/           config, security, logging, errors, db session
-      domain/         identity, students, fees, payments, imports, reconciliation,
-                      notifications, reporting, audit, ai
-      services/       orchestration across repositories and domain rules
-      repositories/   typed SQLAlchemy persistence
-      integrations/   supabase, ai provider, storage, messaging link builder
-      worker/         outbox consumer entrypoint
-      db/             models, migrations (Alembic), RLS policies
+      api/
+        health.py      /health/live and /health/ready
+        v1/router.py   versioned router; no domain routes yet
+      core/
+        config.py      typed settings and startup validation
+        errors.py      error envelope and handlers
+        middleware.py  request ID generation/propagation
+        request_context.py
+      db/
+        database.py    lazy engine, sessions, connectivity check
+        migrations/    Alembic env and empty 0001 baseline
+      main.py          create_app and Uvicorn entry point
     tests/
+  compose.yaml         PostgreSQL 16 with migration/app roles
+  infra/postgres/init/ role bootstrap
+  scripts/check.sh
+  .github/workflows/ci.yml
   docs/
-  infra/
-    docker/
-  .github/workflows/
+```
+
+Planned additions (not present yet):
+
+```
+backend/app/
+  domain/              identity, students, fees, payments, imports, reconciliation,
+                       notifications, reporting, audit, ai
+  services/            cross-repository orchestration
+  repositories/        typed SQLAlchemy persistence
+  integrations/        Supabase, AI provider, storage, messaging link builder
+  worker/              outbox consumer
+frontend/src/
+  app/                 router, providers, layouts
+  components/          design-system and shared UI
+  features/            product screens
 ```
 
 ### Module boundaries
@@ -94,6 +116,16 @@ Rules:
 
 ## 4. Backend architecture
 
+### 4.0 Implemented foundation (Phase 1)
+
+- `core/config.py` loads typed settings with pydantic-settings, validates PostgreSQL URLs and explicit CORS origins, and requires `DATABASE_URL` in production.
+- `db/database.py` lazily creates a SQLAlchemy 2 engine, exposes a session factory, checks connectivity with `SELECT 1`, applies a connect timeout, and wraps failures in `DatabaseUnavailableError`.
+- `api/health.py` implements liveness without the database and readiness through an injectable checker. Readiness returns `503` with the standard error envelope when the database is missing or unreachable.
+- `core/middleware.py` generates or safely accepts a request ID and returns it in the configured response header.
+- `core/errors.py` provides one envelope (`code`, `message`, `request_id`, optional safe field details) for controlled, validation, HTTP, and unexpected errors. Unexpected error responses do not include exception text or stack traces.
+- `main.py` configures CORS from environment settings, installs middleware and handlers, and disables docs in production.
+- No authentication, RLS policy, domain table, or financial endpoint exists yet.
+
 ### 4.1 Layers
 
 1. **API layer** — FastAPI routers, auth dependency, request validation, response schemas, error envelope.
@@ -104,9 +136,23 @@ Rules:
 
 ### 4.2 Request lifecycle
 
+**Phase 1 (implemented subset):**
+
 ```
 Request
-  → request ID + structured logging
+  → request ID validation/generation + context
+  → CORS middleware
+  → Pydantic input validation
+  → route handler (health only today)
+  → response header with request ID
+  → consistent error envelope on failure
+```
+
+**Target after Phase 2:**
+
+```
+Request
+  → request ID + structured metadata logging
   → JWT verification (JWKS cache, iss/aud/exp/alg allow-list)
   → user identity (sub)
   → workspace membership lookup (DB)
@@ -119,14 +165,16 @@ Request
   → error envelope on failure
 ```
 
-The verified JWT and membership record are the only authorization inputs. A workspace ID in the path is validated against membership; a workspace ID in a body/header is ignored for authorization. API authorization is authoritative; RLS is defense in depth.
+The verified JWT and membership record will be the only authorization inputs. A workspace ID in the path is validated against membership; a workspace ID in a body/header is ignored for authorization. API authorization is authoritative; RLS is defense in depth.
 
-### 4.3 Database access and RLS
+### 4.3 Database access and RLS (Phase 2 target)
 
-- The API connects as `dueboard_app`: `NOBYPASSRLS`. Every request transaction sets `app.current_user_id` and `app.current_workspace_id` with `SET LOCAL`.
-- RLS policies allow rows only when `workspace_id` matches `app.current_workspace_id` and the user is a member. Policies are tested directly with a non-bypass role.
+The local roles exist now; request-scoped context and policies do not.
+
+- The API will connect as `dueboard_app`: `NOBYPASSRLS`. Every request transaction sets `app.current_user_id` and `app.current_workspace_id` with `SET LOCAL`.
+- RLS policies will allow rows only when `workspace_id` matches `app.current_workspace_id` and the user is a member. Policies are tested directly with a non-bypass role.
 - Migrations and seeding use a separate `dueboard_migrator` role. The Supabase service-role key is server-only and never used for ordinary request scoping.
-- The worker uses a dedicated role with narrowly scoped access to outbox and the tables it must process.
+- The worker will use a dedicated role with narrowly scoped access to outbox and the tables it must process.
 
 ### 4.4 Financial state machine
 
@@ -153,16 +201,23 @@ The verified JWT and membership record are the only authorization inputs. A work
 
 ## 5. Frontend architecture
 
-- React 19 + Vite + strict TypeScript single-page app.
+### 5.0 Implemented foundation (Phase 1)
+
+- React 19 + Vite + strict TypeScript single-page app with a minimal boot screen. No dashboard, navigation, tables, or business workflows.
+- Tailwind CSS 4 via `@tailwindcss/vite`; ESLint flat config; Prettier; Vitest.
+- `src/lib/money.ts` is the display boundary. It accepts only non-negative safe-integer paise, rejects floats/negatives/non-finite/out-of-range input, and formats with BigInt integer division and `Intl.NumberFormat('en-IN')`. It never computes authoritative values in floating-point rupees.
+- Recharts and Lucide React are installed for later phases; only one icon is used by the boot screen.
+- React Router, TanStack Query, React Hook Form, and Supabase JS are **not installed yet**. They are planned for Phase 3 once routes and API shapes exist.
+
+### 5.1 Target frontend architecture
+
 - React Router for routes; TanStack Query for server state and cache; React Hook Form + Zod for form validation; Supabase JS for authentication only.
-- Tailwind CSS 4 via `@tailwindcss/vite`; design tokens in CSS custom properties.
-- Recharts for charts; Lucide React for icons.
-- Feature folders mirror backend domains. Shared components live in `components/`, not duplicated per feature.
+- Design tokens and shared components; feature folders mirror backend domains.
 - API access goes through one typed client that attaches the Supabase access token and normalizes errors. The frontend never holds a service-role or AI key.
-- Money formatting is centralized and tested. No client-side financial authority; totals shown are server-derived.
+- Money formatting stays centralized and tested. No client-side financial authority; totals shown are server-derived.
 - Accessibility: native controls, labels, focus management in dialogs, keyboard navigation, status text in addition to color.
 
-### 5.1 UI states
+### 5.2 UI states
 
 Every data view defines loading, empty, error, and success states. Destructive or financial actions use explicit confirmation and surface the resulting audit-relevant outcome. Demo mode shows a persistent synthetic-data banner.
 

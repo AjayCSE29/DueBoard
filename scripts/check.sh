@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+if ! command -v uv >/dev/null 2>&1; then
+  echo "ERROR: uv is required (https://docs.astral.sh/uv/)." >&2
+  exit 1
+fi
+
+if ! command -v npm >/dev/null 2>&1; then
+  echo "ERROR: npm is required (Node 20+)." >&2
+  exit 1
+fi
+
+echo "==> Backend: install (Python 3.13, frozen lockfile)"
+cd "$ROOT_DIR/backend"
+uv sync --frozen --python 3.13
+
+echo "==> Backend: verify database configuration"
+uv run python - <<'PY'
+from app.core.config import get_settings
+
+settings = get_settings()
+if not settings.migration_database_url:
+    raise SystemExit(
+        "ERROR: MIGRATION_DATABASE_URL is not configured. "
+        "Start PostgreSQL (docker compose up -d postgres or equivalent) and set it in .env."
+    )
+PY
+
+echo "==> Backend: Alembic upgrade"
+uv run alembic upgrade head
+uv run alembic current
+
+echo "==> Backend: Ruff format check"
+uv run ruff format --check .
+
+echo "==> Backend: Ruff lint"
+uv run ruff check .
+
+echo "==> Backend: mypy strict"
+uv run mypy app
+
+echo "==> Backend: pytest"
+uv run pytest -q
+
+echo "==> Frontend: install (clean, lockfile)"
+cd "$ROOT_DIR/frontend"
+npm ci
+
+echo "==> Frontend: Prettier check"
+npm run format:check
+
+echo "==> Frontend: ESLint"
+npm run lint
+
+echo "==> Frontend: TypeScript"
+npm run type-check
+
+echo "==> Frontend: Vitest"
+npm run test
+
+echo "==> Frontend: production build"
+npm run build
+
+echo
+echo "All Phase 1 checks passed."
