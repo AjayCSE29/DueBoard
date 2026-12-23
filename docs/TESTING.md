@@ -1,7 +1,7 @@
 # DueBoard — Testing Strategy
 
-**Version:** 0.3 (Phase 2)
-**Status:** Database, RLS, JWT, workspace authorization, constraint, seed, audit, and outbox tests are implemented and executed locally. Financial workflows, uploads, reconciliation, and E2E remain later phases. Live Supabase verification was not possible.
+**Version:** 0.4 (Phase 3)
+**Status:** Backend identity/RLS/security tests and frontend unit, component, routing, and Playwright browser tests are implemented and executed locally. Financial workflows and the public demo boundary remain blocked by missing backend APIs. Live Supabase verification was not possible.
 
 ## 1. Principles
 
@@ -20,8 +20,8 @@
 | Unit | pytest | money arithmetic, normalization, scoring, status transitions, schema validators | Yes |
 | Repository/integration | pytest + PostgreSQL | constraints, transactions, RLS, idempotency, concurrency | Yes |
 | API | pytest + HTTPX/TestClient | auth, error envelope, pagination, capability checks, request validation | Yes |
-| Frontend unit/component | Vitest (Testing Library added in Phase 3) | formatting, forms, tables, states, accessibility basics | Yes |
-| End-to-end | Playwright | demo journey, import → reconcile → confirm → receipt | After Phase 5/8 |
+| Frontend unit/component | Vitest + Testing Library | formatting, forms, tables, states, auth/API, routing, role visibility | Yes |
+| Browser | Playwright | shell, routes, workspace creation/selector, role UI, overflow, keyboard basics | Yes for Phase 3 shell |
 | AI evaluation | pytest + recorded fixtures | schema conformance, prompt-injection resistance, refusal on invalid data | Yes (mocked) |
 | Performance | k6 or Locust (Phase 8) | ledger reads, dashboard, import limits | Manual/nightly |
 
@@ -208,8 +208,11 @@ A change is mergeable only when:
 | Demo seed | Complete locally | 6 tests: idempotency, reset scope, production refusal, synthetic data |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
-| CI | Complete | Base Phase 2 [51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688); authorization fix [51299236176](https://github.com/AjayCSE29/DueBoard/actions/runs/51299236176) and PR [51299256795](https://github.com/AjayCSE29/DueBoard/actions/runs/51299256795) |
+| CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
 | Financial workflows | Deferred to Phases 4–8 | — |
+| Frontend shell | Complete locally | 57 Vitest tests, production build |
+| Browser verification | Complete locally | 12 Playwright tests at 360/390/desktop; evidence in `docs/evidence/phase3/` |
+| Public demo entry | **Blocked** | No safe backend demo authorization boundary; no bypass implemented |
 | E2E | Deferred to Phase 5/8 | — |
 | AI evaluation | Deferred to Phase 6 | — |
 
@@ -236,6 +239,29 @@ PostgreSQL 16.16 was started with Podman using the committed image/init configur
 
 Known test warning: Starlette's `TestClient` emits a deprecation warning about `httpx` versus `httpx2`. It is third-party and does not fail the suite.
 
-CI: the original Phase 2 push/PR workflows and the authorization-fix push/PR workflows all passed. The fix run applied migrations through `0003_owner_membership`, ran `alembic check`, and executed all 159 tests against PostgreSQL 16. The follow-up PR check is the merge gate.
+CI: the original Phase 2 push/PR workflows and the authorization-fix push/PR workflows all passed. The fix run applied migrations through `0003_owner_membership`, ran `alembic check`, and executed all 159 tests against PostgreSQL 16. The Phase 3 push and PR workflows also passed, including Playwright browser tests (frontend job ~1m8s).
+
+### Phase 3 execution (23 December 2026)
+
+Observed locally:
+
+```text
+Frontend
+  npm ci                          passed
+  npm run format:check            passed
+  npm run lint                    passed
+  npm run type-check              passed
+  npm run test                    passed: 11 files, 57 tests
+  npm run build                   passed (Vite 8.4.5; one >500 kB chunk warning)
+  npm run test:e2e                passed: 12 browser tests
+Backend (unchanged by Phase 3)
+  pytest -q                       159 passed
+  ruff / mypy                     passed
+  alembic check                  no drift
+```
+
+Browser evidence covers desktop shell/navigation, mobile four-destination navigation, More dialog, product route, sign-in/config/auth state, admin read-only members, owner workspace creation/selection, keyboard focus/Escape, and no document-level overflow at 360, 390 and desktop for all seven routes. Screenshots are in `docs/evidence/phase3/`.
+
+The browser tests use a test-only Supabase-compatible session seeded in `localStorage` and a same-origin intercepted identity API because no live Supabase project exists. This is not a production bypass and does not verify live token issuance. The public demo entry remains blocked: no fake data path or RLS bypass was implemented, and the sign-in screen explains the backend dependency.
 
 Update this table and the CI row only with observed command output or CI run links.

@@ -14,6 +14,12 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  background: #fafaf5;
+  color: #333333;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
@@ -22,7 +28,40 @@ body {
   background: #fafaf5;
 }
 
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+table {
+  font-variant-numeric: tabular-nums;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 35%);
+}
+
+::selection {
+  background: #c8e6c9;
+  color: #1b3a20;
+}
+
 :focus-visible {
   outline: 2px solid #2e7d32;
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -1,6 +1,6 @@
 # DueBoard — Roadmap
 
-**Version:** 0.3
+**Version:** 0.4
 **Last updated:** 23 December 2026
 **Rule:** Status changes only after the acceptance criteria are met by working code and observed checks. A feature is not “done” because it is planned or scaffolded.
 
@@ -11,7 +11,7 @@
 | 0 | Re-scaffold the project plan | **Complete** (documentation) | — |
 | 1 | Engineering foundation | **Complete** | Phase 0 |
 | 2 | Database and identity | **Complete** — live Supabase verification still unverified | Phase 1 |
-| 3 | Frontend | Not started | Phase 1, Phase 2 API |
+| 3 | Frontend | In progress — shell/auth/routes/workspace flows verified; demo blocked; financial APIs pending | Phase 1, Phase 2 API |
 | 4 | Core financial operations | Not started | Phase 2, Phase 3 shell |
 | 5 | Reconciliation | Not started | Phase 4 |
 | 6 | AI | Not started | Phase 5, provider credentials |
@@ -137,27 +137,44 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 ## Phase 3 — Frontend
 
+**Status:** In progress — shell, authentication, routes, workspace selection/creation, role-aware settings/membership, shared design system, and browser verification are complete. Public demo entry is blocked by the missing safe backend demo boundary. Financial screens are honest backend-pending shells. The phase is not marked complete because acceptance criterion 6 cannot be met without a real demo path.
 **Goal:** The design system and navigable application shell, wired to real endpoints as they land.
 
-### Work
+### Work completed
 
-- Design tokens and components: buttons, inputs, tables, badges, dialogs, empty/error states.
-- Desktop and mobile navigation exactly as specified in `AGENTS.md`.
-- Overview dashboard with real server-derived totals.
-- Students, Fee Ledger, Reconciliation, Reminders, Reports, Settings route shells.
-- Responsive behavior at 360px, 390px, and desktop; keyboard and focus behavior.
-- Demo banner and demo entry flow.
+- React Router, TanStack Query, Supabase JS, React Hook Form + Zod, typed API client, environment validation.
+- Exact desktop navigation and four mobile destinations; mobile More dialog.
+- Sign-in, auth loading, session-expiry handling, configuration-required state, not-found route.
+- Workspace selector, workspace creation, no-workspace state.
+- Real workspace identity on Overview; no fabricated financial totals.
+- Role-aware settings: owner-only member add/update/remove, admin read-only list, tutor/viewer restriction; add-member flow explicitly accepts an existing user UUID.
+- Shared components, dialogs, toasts, skeletons, empty/error/pending states, status badges, responsive table adaptations.
+- 57 Vitest tests and 12 Playwright tests at 360, 390 and desktop. Evidence in `docs/evidence/phase3/`.
+
+### Work not completed / blocked
+
+- Public demo entry: the backend seed is hidden by RLS and has no safe public demo authorization API. No bypass or fake demo data path was created. The sign-in screen states the limitation.
+- Financial Overview totals, students, fee ledger, reconciliation, reminders and reports: backend APIs do not exist yet.
+- Workspace settings editing: no update endpoint exists.
+- Live Supabase sign-in/browser verification: no project credentials exist; Playwright uses a test-only session and intercepted API.
 
 ### Acceptance criteria
 
-1. Navigation works on desktop and mobile; “More” contains Fee Ledger, Reminders, Reports, Settings.
-2. No horizontal overflow at 360px/390px on core tables and forms.
-3. Money and status formatting is centralized and tested.
-4. Loading, empty, error, and success states exist for each data view.
-5. Primary flows are keyboard operable with visible focus.
-6. Demo is unmistakably labelled synthetic.
-7. Visual direction matches the palette and restraint in `AGENTS.md`; no gradients/glassmorphism or generic AI-dashboard styling.
-8. Screens are exercised in a real browser, not only unit tests.
+1. Navigation works on desktop and mobile; More contains Fee Ledger, Reminders, Reports, Settings. **Met (unit + Playwright).**
+2. No horizontal overflow at 360px/390px/desktop on all seven routes. **Met (Playwright).**
+3. Money and status formatting are centralized and tested. **Met.**
+4. Loading, empty, error, and pending states exist; success states are limited to real workspace/member data. **Met for available data.**
+5. Primary flows are keyboard operable with focus/visible focus and dialog Escape. **Met (basic Playwright + component tests).**
+6. Demo is unmistakably labelled synthetic and works end to end. **Not met — demo entry blocked by missing backend boundary.**
+7. Visual direction follows `AGENTS.md`; no gradients/glassmorphism/generic AI dashboard styling. **Implemented and captured in screenshots; no formal human visual sign-off.**
+8. Screens are exercised in a real browser. **Met (12 Playwright tests).**
+
+### Browser evidence
+
+- [`docs/evidence/phase3/README.md`](evidence/phase3/README.md) with desktop overview/students/workspace/admin settings and mobile overview/More/settings/sign-in screenshots.
+- No document-level overflow at 360/390/desktop across all routes.
+- The Playwright harness uses a test-only Supabase-compatible session and same-origin intercepted identity API; it does not verify live Supabase issuance.
+- CI passed on the Phase 3 branch and pull request: [run 51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) (push) and [run 51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) (PR). Frontend ran unit/build/Playwright browser tests; backend remained green through `0003`.
 
 ## Phase 4 — Core financial operations
 

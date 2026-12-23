@@ -1,7 +1,7 @@
 # DueBoard — Architecture
 
-**Version:** 0.3 (Phase 2)
-**Status:** Phase 2 foundation is implemented: all 16 workspace-scoped tables, composite tenant foreign keys, derived settlement view, RLS and append-only audit permissions, Supabase JWKS authentication, workspace membership/capability authorization, identity endpoints, demo seed, and audit/outbox helpers. Financial workflows, imports, reconciliation, AI runtime, and frontend product screens remain later phases. See [`ROADMAP.md`](ROADMAP.md).
+**Version:** 0.4 (Phase 3)
+**Status:** Phase 3 application shell is implemented: responsive desktop/mobile navigation, authenticated routes, Supabase sign-in, typed API client, workspace selection/creation, role-aware settings and member management, shared design system, and real-browser evidence. Financial screens are honest backend-pending shells. Demo entry remains blocked by the absence of a safe backend demo authorization boundary. Financial workflows, imports, reconciliation, AI runtime, and reports remain later phases. See [`ROADMAP.md`](ROADMAP.md).
 
 ## 1. Principles
 
@@ -42,15 +42,19 @@ External services: Supabase (PostgreSQL, Auth, Storage), DeepSeek through the Ja
 
 ## 3. Repository structure
 
-Implemented in Phase 1:
+Implemented through Phase 3:
 
 ```
 DueBoard/
   frontend/
     src/
-      App.tsx          minimal boot shell, no product screens
-      lib/money.ts     tested integer-paise display boundary
+      app/             providers, router, protected shell, workspace context
+      components/      design system, navigation, tables, dialogs, states
+      features/        auth, workspaces, overview, product-screen shells, settings
+      lib/             typed API client, env validation, money, roles, statuses
       main.tsx
+    e2e/               Playwright browser tests
+    playwright.config.ts
     eslint.config.js
     vite.config.ts
   backend/
@@ -103,15 +107,11 @@ backend/app/
   repositories/        typed persistence for reporting and imports
   integrations/        AI provider, storage, messaging link builder
   worker/              outbox consumer
-frontend/src/
-  app/                 router, providers, layouts
-  components/          design-system and shared UI
-  features/            product screens
 ```
 
-Phase 2 adds database models and the identity boundary only. Student, fee, import, payment,
-statement parsing, reconciliation, AI, and notification **APIs do not exist yet**; their tables
-exist to lock constraints and isolation before workflows are implemented.
+Student, fee, import, payment, statement parsing, reconciliation, reminder, report, and AI
+**APIs do not exist yet**; their tables exist to lock constraints and isolation before workflows
+are implemented. Phase 3 renders honest backend-pending states for those areas.
 
 ### Module boundaries
 
@@ -221,25 +221,32 @@ workspace IDs never grant access. API authorization is authoritative; RLS is def
 
 ## 5. Frontend architecture
 
-### 5.0 Implemented foundation (Phase 1)
+### 5.0 Implemented foundation (Phase 3)
 
-- React 19 + Vite + strict TypeScript single-page app with a minimal boot screen. No dashboard, navigation, tables, or business workflows.
-- Tailwind CSS 4 via `@tailwindcss/vite`; ESLint flat config; Prettier; Vitest.
-- `src/lib/money.ts` is the display boundary. It accepts only non-negative safe-integer paise, rejects floats/negatives/non-finite/out-of-range input, and formats with BigInt integer division and `Intl.NumberFormat('en-IN')`. It never computes authoritative values in floating-point rupees.
-- Recharts and Lucide React are installed for later phases; only one icon is used by the boot screen.
-- React Router, TanStack Query, React Hook Form, and Supabase JS are **not installed yet**. They are planned for Phase 3 once routes and API shapes exist.
+- React 19 + Vite + strict TypeScript single-page app. React Router 7 handles `/sign-in`, `/overview`, `/students`, `/fee-ledger`, `/reconciliation`, `/reminders`, `/reports`, `/settings`, `/` redirect and not-found routes.
+- Desktop shell: sidebar with workspace selector, exact seven destinations, account menu. Mobile shell: top workspace selector, four bottom destinations, and an accessible More dialog containing Fee Ledger, Reminders, Reports, Settings and account/sign-out.
+- TanStack Query holds server state; React Hook Form + Zod power sign-in, workspace creation, and member addition. Supabase JS handles authentication only.
+- `src/lib/env.ts` validates public Vite configuration at startup. Missing/invalid configuration shows a configuration-required screen and never fabricates a session.
+- `src/lib/api-client.ts` attaches the current Supabase Bearer token, validates responses with Zod, normalizes backend errors (401/403/404/422/503, malformed response, network/timeout), and handles session expiry by signing out.
+- Workspace context stores a selected ID as a convenience only, validates it against `/me/workspaces`, and always takes the role from backend data. No role is accepted from a URL/body.
+- Role-aware settings use the real Phase 2 endpoints: owner-only add/update/remove; owner/admin member-list visibility; tutor/viewer restricted. The add-member form states that it requires an existing user UUID and does not send invitations.
+- Shared components: buttons, inputs, selects, labels, fields, tables, status badges, dialogs, toasts, skeletons, empty/error/pending states, page headers, workspace selector.
+- `src/lib/money.ts` remains the only paise formatter. Status labels remain textual, not color-only.
+- Overview shows live workspace identity only; no financial totals. Student, fee ledger, reconciliation, reminders and reports are backend-pending shells.
+- The seeded demo workspace is intentionally not exposed: RLS hides it and no public demo authorization boundary exists. The sign-in screen states this honestly.
+- Playwright verifies shell/navigation/workspace/role flows at 360, 390 and desktop, including overflow checks, More dialog, keyboard focus/Escape, sign-in, workspace creation and selection. Evidence: `docs/evidence/phase3/`.
 
-### 5.1 Target frontend architecture
+### 5.1 Remaining frontend work
 
-- React Router for routes; TanStack Query for server state and cache; React Hook Form + Zod for form validation; Supabase JS for authentication only.
-- Design tokens and shared components; feature folders mirror backend domains.
-- API access goes through one typed client that attaches the Supabase access token and normalizes errors. The frontend never holds a service-role or AI key.
-- Money formatting stays centralized and tested. No client-side financial authority; totals shown are server-derived.
-- Accessibility: native controls, labels, focus management in dialogs, keyboard navigation, status text in addition to color.
+- Wire product screens to real endpoints as they are implemented.
+- Add a safe backend demo authorization boundary before enabling demo entry.
+- Add workspace settings editing when an update endpoint exists.
+- Add route-level code splitting if the >500 kB bundle warning becomes a measured problem.
+- Run live Supabase browser auth verification when project credentials exist.
 
 ### 5.2 UI states
 
-Every data view defines loading, empty, error, and success states. Destructive or financial actions use explicit confirmation and surface the resulting audit-relevant outcome. Demo mode shows a persistent synthetic-data banner.
+Every implemented data view defines loading, empty, error, and success states. Financial screens state that their backend API is pending. Destructive membership actions use explicit confirmation; reminder delivery is never implied. Demo entry remains an honest unavailable state until the backend boundary exists.
 
 ## 6. Reconciliation engine
 
