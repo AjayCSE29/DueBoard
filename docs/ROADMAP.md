@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 0 | Re-scaffold the project plan | **Complete** (documentation) | — |
 | 1 | Engineering foundation | **Complete** | Phase 0 |
-| 2 | Database and identity | In progress — local verification complete; CI/live Supabase pending | Phase 1 |
+| 2 | Database and identity | **Complete** — live Supabase verification still unverified | Phase 1 |
 | 3 | Frontend | Not started | Phase 1, Phase 2 API |
 | 4 | Core financial operations | Not started | Phase 2, Phase 3 shell |
 | 5 | Reconciliation | Not started | Phase 4 |
@@ -94,7 +94,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 ## Phase 2 — Database and identity
 
-**Status:** Implementation and local verification complete. CI is pending; live Supabase JWKS verification was not possible because no project credentials exist.
+**Status:** Complete locally and in CI. Live Supabase JWKS verification was not possible because no project credentials exist and remains an explicit limitation.
 **Goal:** Workspace-scoped, authenticated, tenant-isolated persistence.
 
 ### Work completed
@@ -131,7 +131,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 - 151 backend tests passed locally; RLS tests always use `dueboard_app`.
 - Role introspection: app role is non-owner, `rolbypassrls = false`, no schema-create/DELETE/audit-UPDATE/TRUNCATE privileges.
 - JWT: 23 tests cover ES256/RS256 and all required negative cases using generated keys and mocked JWKS.
-- CI result for this branch is recorded only after the workflow passes; the PR check is the merge gate.
+- CI passed on the Phase 2 branch and pull request: [run 51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688). Frontend and backend jobs passed; backend ran migration, drift check, and the full suite against PostgreSQL 16.
 
 ## Phase 3 — Frontend
 
@@ -325,23 +325,24 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 | Dependency | Needed by | Status |
 |---|---|---|
-| GitHub Actions enabled | Phase 1 | Repo exists; workflows not created |
-| Supabase project (URL, anon key, JWKS, DB URLs) | Phase 2 | Not provisioned |
-| Supabase service-role key (server only) | Phase 2 seeding/migrations/storage | Not configured |
+| GitHub Actions enabled | Phase 1 | Active; Phase 1 and 2 push/PR runs passed |
+| Supabase project (URL, anon key, JWKS, DB URLs) | Phase 2 | Not provisioned; verifier tested with mocked JWKS only |
+| Supabase service-role key (server only) | Later storage/operations | Not configured; never used for request authorization |
 | Private storage bucket | Phase 5 | Not provisioned |
 | Vercel project | Phase 9 | Not linked |
 | Railway project (API + worker) | Phase 9 | Not linked |
 | Token Factory API key + model | Phase 6 | Key present in local agent config; **must be moved to server secret store, never committed** |
-| Demo seed data | Phase 2 | Not created |
+| Demo seed data | Phase 2 | Created deterministically (`demo.v1`); hidden from ordinary app access |
 
 ## Open uncertainties
 
-1. Partial-payment confirmation semantics: the model supports allocation amounts, but MVP UX may require full or explicit partial allocation. Decide in Phase 4/5 with tests.
+1. Partial-payment semantics: the MVP allocates a whole transaction to one obligation; splitting one transaction across obligations is deferred and requires a schema ADR. Phase 4/5 implement the workflow with tests.
 2. Bank CSV format coverage: start with a documented generic column mapping; do not claim universal bank support.
 3. Supabase plan/database version and pooling behavior; confirm when provisioned.
 4. Railway runtime limits and worker scaling; confirm before Phase 9.
-5. Whether audit hash chaining is P1 or promoted earlier; append-only audit remains P0.
+5. Audit hash chaining remains a later-phase decision; append-only audit and per-workspace sequencing are implemented.
 6. Real tutor validation of the reconciliation pain point is still a hypothesis.
+7. Live Supabase JWKS behavior and asymmetric signing must be verified before production.
 
 ## Definition of done for the MVP
 

@@ -9,7 +9,7 @@ DueBoard is a fee-operations and payment-reconciliation workspace for independen
 DueBoard records obligations, imports bank/UPI statement CSVs, proposes evidence-backed matches, and asks a human to confirm every payment. It does **not** process payments, hold funds, collect banking credentials, or treat an AI suggestion as financial truth.
 
 > **Project status: Phase 2 — database, authentication, and tenant isolation.**
-> The workspace schema, tenant-aware constraints, derived settlement view, RLS, Supabase JWKS verification, role-based workspace authorization, identity endpoints, synthetic demo seed, and audit/outbox helpers are implemented and locally verified. Financial workflows and product screens are not implemented yet. Live Supabase JWKS verification was not possible because no project credentials are configured. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for evidence and phase gates.
+> The workspace schema, tenant-aware constraints, derived settlement view, RLS, Supabase JWKS verification, role-based workspace authorization, identity endpoints, synthetic demo seed, and audit/outbox helpers are implemented and verified locally and in CI. Financial workflows and product screens are not implemented yet. Live Supabase JWKS verification was not possible because no project credentials are configured. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for evidence and phase gates.
 
 ## Product thesis
 

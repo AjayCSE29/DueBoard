@@ -208,7 +208,7 @@ A change is mergeable only when:
 | Demo seed | Complete locally | 6 tests: idempotency, reset scope, production refusal, synthetic data |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
-| CI | Pending | Phase 2 branch run pending |
+| CI | Complete | Phase 2 push and PR jobs passed: [run 51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688) |
 | Financial workflows | Deferred to Phases 4–8 | — |
 | E2E | Deferred to Phase 5/8 | — |
 | AI evaluation | Deferred to Phase 6 | — |
@@ -235,5 +235,7 @@ The 151 tests include 76 RLS tests as `dueboard_app`, 23 JWT tests with generate
 PostgreSQL 16.16 was started with Podman using the committed image/init configuration. `dueboard_app` is non-owner, `NOBYPASSRLS`, has no schema-create, delete, audit-update, or truncate privilege. The schema was also applied to a genuinely empty database and downgraded/re-upgraded successfully.
 
 Known test warning: Starlette's `TestClient` emits a deprecation warning about `httpx` versus `httpx2`. It is third-party and does not fail the suite.
+
+CI: the Phase 2 push and pull-request workflows both passed (backend 45s, frontend 19–22s). The backend job ran migration, `alembic check`, and all 151 tests against PostgreSQL 16. The PR check is the merge gate.
 
 Update this table and the CI row only with observed command output or CI run links.
