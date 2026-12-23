@@ -12,7 +12,7 @@
 | 1 | Engineering foundation | **Complete** | Phase 0 |
 | 2 | Database and identity | **Complete** — live Supabase verification still unverified | Phase 1 |
 | 3 | Frontend | In progress — shell/auth/routes/workspace flows verified; demo blocked; financial APIs pending | Phase 1, Phase 2 API |
-| 4 | Core financial operations | In progress — workspace-scoped student management API implemented; fees/payments pending | Phase 2, Phase 3 shell |
+| 4 | Core financial operations | In progress — student management API and frontend integrated; fees/payments pending | Phase 2, Phase 3 shell |
 | 5 | Reconciliation | Not started | Phase 4 |
 | 6 | AI | Not started | Phase 5, provider credentials |
 | 7 | Notifications and reports | Not started | Phase 4, Phase 5 |
@@ -198,20 +198,20 @@ A Phase 3 authorization/access implementation must not be described as a complet
 
 ## Phase 4 — Core financial operations
 
-**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API only. Fee structures, obligations, payments, totals, reports and the frontend Students screen remain pending. The phase is not complete.
+**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API; Phase 4B integrates the Students screen with the real API. Fee structures, obligations, payments, totals, reports and other frontend financial workflows remain pending. The phase is not complete.
 
 **Goal:** Students, fees, obligations, payments, balances, and audit — correct and tested.
 
 ### Work
 
 - **Phase 4A implemented:** Student list/search/status filters, bounded pagination, get, create, partial update, archive, restore, capability authorization, RLS-backed access, and same-transaction audit events.
-- Fee structures and obligation materialization.
+- **Phase 4B implemented:** Functional Students page with search/status/pagination, create/edit dialogs, profile details, archive confirmation/restore, role-aware controls, demo-mode isolation, and real API-backed React Query flows.
 - Fee structures and obligation materialization.
 - Obligation listing/filtering, waiver/cancel with audit.
 - Manual payment recording path with `origin = manual`, producing the same allocation/audit/outbox semantics as a confirmed statement match and never labelled as bank-verified.
 - Derived outstanding/paid/overdue calculations and reporting queries.
 - Audit event listing and filtering.
-- Frontend screens for the above.
+- Frontend screens for the remaining fee/payment/reconciliation workflows.
 
 ### Acceptance criteria
 
@@ -220,7 +220,7 @@ A Phase 3 authorization/access implementation must not be described as a complet
 3. Every financial mutation appends an audit event in the same transaction.
 4. Waiver/cancel/reversal append history; nothing is silently rewritten.
 5. Cross-workspace access is denied with tests. **Met for Phase 4A student routes.**
-6. UI totals match server-derived values on seeded data. **Not met; frontend integration is Phase 4B.**
+6. UI totals match server-derived values on seeded data. **Not met; no financial totals UI exists yet. Student management is integrated but exposes no totals.**
 7. No floats appear in storage, schemas, or authoritative arithmetic. **No money fields or arithmetic added in Phase 4A.**
 
 ### Phase 4A evidence
@@ -232,6 +232,17 @@ A Phase 3 authorization/access implementation must not be described as a complet
 - Archive/restore use row-level locking; independent concurrent transactions produce one transition and one audit event.
 - Tests run against the real `dueboard_app` role and confirm RLS isolation.
 - No migration was required; the existing `students` table and policies are used unchanged.
+
+### Phase 4B evidence
+
+- Students screen uses the real list/get/create/update/archive/restore endpoints through the existing `ApiClient` and Zod response validation.
+- Search is explicit (submit), status filters reset pagination, and page size is bounded at 25 (within the backend max 100).
+- Query keys include workspace and filters; mutations invalidate only the current workspace's student queries; switching workspaces never reuses the previous workspace's records.
+- Create/edit forms enforce backend-aligned trimming, length, email and digit-containing phone validation; explicit optional clears are sent as `null`; workspace/status/archived fields are not editable.
+- Archive requires confirmation and explains profile/financial-history preservation; restore uses the real endpoint. No physical deletion exists.
+- Viewer roles see records/details but no mutation controls; owner/admin/tutor see mutations. Demo mode shows an honest notice and makes zero student API requests.
+- Frontend tests: 127 Vitest tests and 27 Playwright tests (normal fixture/intercepted API + real-backend demo). Student-specific tests cover contracts, query keys/parameters, loading/empty/error/retry, search/filter/pagination, create, edit/clear, details, archive/restore, viewer/role controls, workspace switching, API failure and demo isolation.
+- Evidence: `docs/evidence/phase4b/`.
 
 ## Phase 5 — Reconciliation
 

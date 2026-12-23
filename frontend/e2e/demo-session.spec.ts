@@ -88,7 +88,7 @@ test.describe('synthetic demo frontend', () => {
       .click()
     await expect(page.getByRole('heading', { name: 'Students', exact: true })).toBeVisible()
     await expect(banner).toBeVisible()
-    await expect(page.getByText(/Student CRUD endpoints are not implemented/i)).toBeVisible()
+    await expect(page.getByText('Student management is unavailable in demo mode')).toBeVisible()
     await page.screenshot({ path: `${EVIDENCE}/desktop-demo-students.png`, fullPage: true })
 
     await banner.getByRole('button', { name: 'Exit demo' }).click()
@@ -209,6 +209,35 @@ test.describe('synthetic demo frontend', () => {
     await page.screenshot({ path: `${EVIDENCE}/mobile-demo-expired-390.png`, fullPage: true })
 
     await revokeWithRequest(page, originalToken, clientIp)
+  })
+
+  test('demo mode never requests student business APIs', async ({ page }) => {
+    const studentRequests: string[] = []
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname
+      if (path.startsWith('/api/v1/') && path.includes('/students')) {
+        studentRequests.push(request.url())
+      }
+    })
+    await configureDemoPage(page)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await goToDemoSignIn(page)
+    await enterDemo(page)
+
+    await page
+      .getByRole('navigation', { name: 'Primary' })
+      .getByRole('link', { name: 'Students' })
+      .click()
+
+    await expect(page.getByRole('heading', { name: 'Students', exact: true })).toBeVisible()
+    await expect(page.getByText('Student management is unavailable in demo mode')).toBeVisible()
+    expect(studentRequests).toHaveLength(0)
+
+    await page
+      .getByRole('region', { name: 'Synthetic demo session' })
+      .getByRole('button', { name: 'Exit demo' })
+      .click()
+    await expect(page).toHaveURL(/\/sign-in/)
   })
 
   test('a revoked stored token clears local state on reload', async ({ page }) => {

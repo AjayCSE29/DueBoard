@@ -8,8 +8,8 @@ DueBoard is a fee-operations and payment-reconciliation workspace for independen
 
 DueBoard records obligations, imports bank/UPI statement CSVs, proposes evidence-backed matches, and asks a human to confirm every payment. It does **not** process payments, hold funds, collect banking credentials, or treat an AI suggestion as financial truth.
 
-> **Project status: Phase 4A — workspace-scoped student management API; Phase 3 shell/demo closeout remains in progress.**
-> The responsive authenticated shell, navigation, sign-in, workspace selection/creation, role-aware settings/member management, isolated demo session mode, and honest backend-pending states are implemented. Phase 4A adds the first real product API: list/search/paginated students, get, create, partial update, archive/restore, capability authorization, RLS, and audit. Fee/payment/reconciliation/report APIs and the frontend Students integration remain later milestones. The demo is disabled by default (`DEMO_ENABLED=false`, `VITE_DEMO_ENTRY_ENABLED=false`), has no demo business-data APIs, and is not a complete financial demo. Live Supabase verification was not possible because no project credentials are configured. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
+> **Project status: Phase 4B — workspace-scoped student management API and frontend; Phase 3 shell/demo closeout remains in progress.**
+> The responsive authenticated shell, navigation, sign-in, workspace selection/creation, role-aware settings/member management, isolated demo session mode, and honest backend-pending states are implemented. Phase 4A adds the student API; Phase 4B integrates the Students screen with search/filter/pagination, create/edit, details, archive/restore, role-aware controls, and real API-backed state. Fee/payment/reconciliation/report APIs remain later milestones. The demo is disabled by default (`DEMO_ENABLED=false`, `VITE_DEMO_ENTRY_ENABLED=false`), has no demo business-data APIs, and is not a complete financial demo. Live Supabase verification was not possible because no project credentials are configured. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Product thesis
 
@@ -23,7 +23,7 @@ The product wedge is reconciliation: import a messy statement, surface plausible
 - **Backend:** Python 3.13 via uv, FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2, Alembic, Psycopg 3, HTTPX, PyJWT with `cryptography`.
 - **Database:** PostgreSQL 16 with 16 workspace-scoped business tables, three demo authorization tables, composite workspace foreign keys, explicit constraints/indexes, and reversible migrations through `0005_demo_session_hardening`.
 - **Financial model:** integer paise only; obligation lifecycle (`active`, `waived`, `cancelled`) is stored, while settlement (`pending`, `partially_paid`, `paid`) is derived from posted allocations in `fee_obligation_balances`.
-- **Students:** workspace-scoped list/search/status filters, bounded pagination, get, create, partial update, archive/restore, trimmed optional fields, and audit events with field-name metadata only. RLS and capability checks enforce owner/admin/tutor writes and viewer reads.
+- **Students:** workspace-scoped list/search/status filters, bounded pagination, get, create, partial update, archive/restore, trimmed optional fields, and audit events with field-name metadata only. RLS and capability checks enforce owner/admin/tutor writes and viewer reads. The Students screen is connected to the real API with loading/empty/error states and no fabricated financial data.
 - **Tenant security:** RLS on every business table, transaction-local user/workspace context, `dueboard_app` non-owner role with `NOBYPASSRLS`, append-only audit permissions, and owner-only membership writes.
 - **Identity and roles:** ES256/RS256 Supabase access-token verification via JWKS. Owner alone manages settings and members; admin/tutor manage business resources; admin can read audit and the member list; viewer is read-only.
 - **Endpoints:** `GET /health/live`, `GET /health/ready`, `GET /api/v1/me`, `GET /api/v1/me/workspaces`, `GET /api/v1/workspaces/{id}`, `POST /api/v1/workspaces`, `/api/v1/workspaces/{id}/members` (`GET` owner/admin; `POST`/`PATCH`/`DELETE` owner only), and `/api/v1/workspaces/{id}/students` (`GET`/`POST`, `GET`/`PATCH /{student_id}`, `POST /{student_id}/archive`, `POST /{student_id}/restore`). Demo lifecycle: `POST /api/v1/demo/sessions`, `GET|DELETE /api/v1/demo/session`, `POST /api/v1/demo/session/reset` (only when backend demo is enabled).
@@ -31,7 +31,7 @@ The product wedge is reconciliation: import a messy statement, surface plausible
 - **Application shell:** exact desktop navigation (Overview, Students, Fee Ledger, Reconciliation, Reminders, Reports, Settings) and four mobile destinations (Overview, Students, Reconcile, More). Settings includes real workspace identity, owner/admin member visibility, and owner-only member add/update/remove.
 - **CI:** frontend lint/typecheck/unit/build and Playwright browser tests, plus backend checks, clean migrations, and tests using the real app role.
 
-Student management APIs exist for list/search/pagination, get, create, partial update, archive and restore, with audit events. Fee, payment, import, reconciliation, receipt, reminder, report and AI APIs do not exist yet. The frontend Students screen remains a backend-pending placeholder until Phase 4B; other financial screens show no fabricated data. Membership management exists within the identity boundary.
+Student management APIs and the Students frontend exist for list/search/pagination, get, create, partial update, archive and restore, with audit events. Fee, payment, import, reconciliation, receipt, reminder, report and AI APIs do not exist yet. The other financial screens remain backend-pending and show no fabricated data. Membership management exists within the identity boundary.
 
 ## Repository layout
 
@@ -135,7 +135,7 @@ The MVP deployment target is Vercel (frontend), Railway (API and worker), and Su
 - Live Supabase JWKS verification has not been executed; tests use generated keys and mocked JWKS.
 - A Supabase project using only legacy HS256 signing cannot use this JWKS-only verifier; enable asymmetric signing.
 - Owner-only member add/update/remove is implemented; admin has read-only member visibility. A direct owner-role SQL client could still remove the final owner because the last-owner guard is service-level.
-- Student management is implemented on the backend. The frontend Students UI and other financial/product screens remain shells awaiting integration/APIs; no totals, payments, reconciliation results, or reports are fabricated.
+- Student management is implemented end to end for the current backend contract. Fee/payment/reconciliation/reminder/report frontend screens remain shells awaiting APIs; no totals, payments, reconciliation results, or reports are fabricated.
 - Public demo access is disabled by default. The demo session API and frontend mode exist, but `DEMO_ENABLED=false` and `VITE_DEMO_ENTRY_ENABLED=false` are the normal defaults. ADR 0019 remains Proposed pending security review.
 - Demo business-data APIs, reconciliation confirmation, allocations, receipts, reminders, reports, and AI are not implemented. Demo screens explicitly show backend-pending states and no fabricated financial data.
 - Normal authenticated browser tests use a test-only Supabase-compatible session and intercepted same-origin API; they do not verify live Supabase issuance. The demo Playwright project uses the real local backend/PostgreSQL.
