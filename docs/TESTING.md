@@ -1,7 +1,7 @@
 # DueBoard — Testing Strategy
 
-**Version:** 0.4 (Phase 3)
-**Status:** Backend identity/RLS/security tests and frontend unit, component, routing, and Playwright browser tests are implemented and executed locally. Financial workflows and the public demo boundary remain blocked by missing backend APIs. Live Supabase verification was not possible.
+**Version:** 0.5 (Phase 4A)
+**Status:** Backend identity/RLS/security, demo lifecycle, student management API, and frontend unit/component/routing/Playwright tests are implemented and executed locally. Fee/payment/import/reconciliation/report APIs and frontend student integration remain later milestones. Live Supabase verification was not possible.
 
 ## 1. Principles
 
@@ -212,6 +212,7 @@ A change is mergeable only when:
 | Demo proxy/IP resolution | Complete locally | 6 unit tests for trusted/untrusted peers, IPv4/IPv6, malformed/ambiguous chains, HMAC stability |
 | Demo cleanup CLI | Complete locally | 6 tests: executor-only URL, role verification, bounded batch, missing config, sanitized output |
 | Demo frontend mode | Complete locally | 102 Vitest tests and 17 Playwright tests (normal + real-backend demo); sessionStorage lifecycle, mode isolation, transient-outage retry, storage preflight, banner, restore/reset/exit, 360/390/desktop |
+| Student management API | Complete locally | 35 API/domain/RLS/concurrency tests: CRUD, phone validation, archive/restore locking, filters/search/pagination/offset bounds, role matrix, cross-workspace denial, audit integrity/privacy/rollback, direct `dueboard_app` isolation |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
 | CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
@@ -340,6 +341,34 @@ The Playwright `demo` project runs against a real local FastAPI backend and Post
 Evidence screenshots: desktop demo overview/Students, 390px overview after reload, 360px Students, and expired-token sign-in notice.
 
 `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` remain false by default. ADR 0019 remains **Proposed** and Phase 3 remains **In progress**.
+
+### Phase 4A student management API (23 December 2026)
+
+Observed locally:
+
+```text
+backend pytest -q                    254 passed, 1 third-party warning
+backend Ruff format/lint             passed
+backend mypy app                     passed (65 source files)
+alembic check                        no drift
+scripts/check.sh                     all backend + frontend checks passed
+```
+
+Phase 4A adds 35 student API/domain/RLS/concurrency tests covering:
+
+- create/get/update/archive/restore and trimmed optional fields;
+- empty/whitespace names; overlong display-name, phone, email, guardian-name and notes values; invalid email/phone; punctuation-only and too-few-digit phones rejected on create and update;
+- partial updates preserving omitted fields and explicitly clearing null optional fields;
+- unknown-field, `display_name: null`, `status` and `workspace_id` injection rejection;
+- active/archived/all filtering, case-insensitive search with literal wildcard handling, stable ordering and bounded pagination;
+- owner/admin/tutor mutation and viewer read-only behavior;
+- unauthenticated requests, demo-token rejection, cross-workspace reads/writes and forged workspace IDs;
+- archive/restore idempotency, row-lock serialization under independent concurrent transactions, and preservation of existing fee structures/obligations;
+- exactly-one audit event per mutation, safe field-name metadata only, no phone/email/guardian/notes values, no-op audit suppression, and create/update/archive/restore audit-failure rollback;
+- direct RLS isolation as the real `dueboard_app` role with workspace context present, absent, and foreign;
+- defensive validation of unrepresentable pagination offsets.
+
+No Alembic migration was added; the existing `students` table and RLS policies are used unchanged. The frontend Students screen remains a backend-pending placeholder until Phase 4B.
 
 ### Phase 3 execution (23 December 2026)
 

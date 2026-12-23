@@ -1,7 +1,7 @@
 # DueBoard — Architecture
 
-**Version:** 0.4 (Phase 3)
-**Status:** Phase 3 application shell and isolated synthetic-demo frontend mode are implemented: separate normal/demo auth modes, `sessionStorage`-only demo token lifecycle, persistent synthetic banner, responsive shell, and real-browser evidence against a local backend/PostgreSQL for demo mode. `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` default to false. Demo business-data APIs, financial workflows, imports, reconciliation, AI runtime, and reports remain later phases. See [`ROADMAP.md`](ROADMAP.md).
+**Version:** 0.5 (Phase 4A)
+**Status:** Phase 3 shell/demo mode remains in progress and isolated. Phase 4A adds the workspace-scoped student management domain and API: list/search/status filters, bounded pagination, get, create, partial update, archive and restore, capability authorization, RLS-backed access, and same-transaction audit events. Fee structures, obligations, payments, reconciliation, reports, AI, and the frontend Students screen remain later milestones. See [`ROADMAP.md`](ROADMAP.md).
 
 ## 1. Principles
 
@@ -148,9 +148,10 @@ Rules:
 - `main.py` configures CORS from environment settings, installs middleware and handlers, and disables docs in production.
 - `auth/` verifies Supabase ES256/RS256 access tokens with cached JWKS, required claims, subject UUID validation, and bounded refresh/timeout. Identity endpoints receive only a verified user UUID.
 - `domain/identity/` resolves memberships and capabilities and implements `/api/v1/me`, `/me/workspaces`, workspace access, atomic workspace creation with the creator's owner membership, and owner-only membership add/update/remove. Admins can read the member list but cannot mutate it.
+- `domain/students/` implements the workspace-scoped student service: filtered/paginated listing, get, create, partial update, archive and restore. Mutations require `MANAGE_STUDENTS`; reads require `VIEW_WORKSPACE`. Every successful mutation appends an audit event in the same transaction with field-name metadata only. Archive/restore lock the student row with `SELECT ... FOR UPDATE` before checking lifecycle state, so concurrent duplicates serialize to one transition and one audit event. Pagination rejects offsets outside PostgreSQL's representable range.
 - Migration `0002_identity_schema` creates all 16 tables, composite workspace foreign keys, the derived settlement view, RLS on every table, append-only audit permissions, and explicit app-role grants.
 - Migration `0004_demo_authorization` adds the ADR 0019 database boundary: immutable `demo.v1` template, demo session/rate tables, four dedicated roles, fixed-search-path `SECURITY DEFINER` functions, demo-only RLS policies, and explicit grants. Migration `0005_demo_session_hardening` adds database-enforced rate ceilings and removes caller-supplied cleanup time. Phase 3B adds the demo session API and a bounded cleanup CLI; Phase 3C adds the isolated frontend demo mode. `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` default to false, so no demo path is exposed in normal configuration.
-- Demo seed/reset and audit/outbox helpers exist. No financial/product API or AI/notification workflow exists yet.
+- Phase 4A adds the student management API. Fee structures, obligations, payments, balances, imports, reconciliation, receipts, reminders, reports and AI APIs do not exist yet.
 
 ### 4.1 Layers
 
@@ -183,10 +184,13 @@ Request
 
 Public health endpoints bypass authentication by design. Identity endpoints are
 `GET /api/v1/me`, `GET /api/v1/me/workspaces`, `GET /api/v1/workspaces/{id}`,
-`POST /api/v1/workspaces`, and `/api/v1/workspaces/{id}/members` (`GET` owner/admin,
-`POST`/`PATCH`/`DELETE` owner only). The verified JWT subject and database membership record are
-the only authorization inputs. A workspace ID in the path is validated against membership; header/body
-workspace IDs never grant access. API authorization is authoritative; RLS is defense in depth.
+`POST /api/v1/workspaces`, `/api/v1/workspaces/{id}/members` (`GET` owner/admin,
+`POST`/`PATCH`/`DELETE` owner only), and `/api/v1/workspaces/{id}/students`
+(`GET`/`POST`, `GET`/`PATCH /{student_id}`, `POST /{student_id}/archive`, `POST /{student_id}/restore`).
+Student reads require `VIEW_WORKSPACE`; student writes require `MANAGE_STUDENTS` (owner/admin/tutor).
+The verified JWT subject and database membership record are the only authorization inputs. A workspace
+ID in the path is validated against membership; header/body workspace IDs never grant access. API
+authorization is authoritative; RLS is defense in depth.
 
 ### 4.3 Database access and RLS (implemented)
 

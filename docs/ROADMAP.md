@@ -12,7 +12,7 @@
 | 1 | Engineering foundation | **Complete** | Phase 0 |
 | 2 | Database and identity | **Complete** — live Supabase verification still unverified | Phase 1 |
 | 3 | Frontend | In progress — shell/auth/routes/workspace flows verified; demo blocked; financial APIs pending | Phase 1, Phase 2 API |
-| 4 | Core financial operations | Not started | Phase 2, Phase 3 shell |
+| 4 | Core financial operations | In progress — workspace-scoped student management API implemented; fees/payments pending | Phase 2, Phase 3 shell |
 | 5 | Reconciliation | Not started | Phase 4 |
 | 6 | AI | Not started | Phase 5, provider credentials |
 | 7 | Notifications and reports | Not started | Phase 4, Phase 5 |
@@ -198,11 +198,14 @@ A Phase 3 authorization/access implementation must not be described as a complet
 
 ## Phase 4 — Core financial operations
 
+**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API only. Fee structures, obligations, payments, totals, reports and the frontend Students screen remain pending. The phase is not complete.
+
 **Goal:** Students, fees, obligations, payments, balances, and audit — correct and tested.
 
 ### Work
 
-- Student CRUD and archive.
+- **Phase 4A implemented:** Student list/search/status filters, bounded pagination, get, create, partial update, archive, restore, capability authorization, RLS-backed access, and same-transaction audit events.
+- Fee structures and obligation materialization.
 - Fee structures and obligation materialization.
 - Obligation listing/filtering, waiver/cancel with audit.
 - Manual payment recording path with `origin = manual`, producing the same allocation/audit/outbox semantics as a confirmed statement match and never labelled as bank-verified.
@@ -216,9 +219,19 @@ A Phase 3 authorization/access implementation must not be described as a complet
 2. Obligation status is derived from posted allocations; no client can set it directly.
 3. Every financial mutation appends an audit event in the same transaction.
 4. Waiver/cancel/reversal append history; nothing is silently rewritten.
-5. Cross-workspace access is denied with tests.
-6. UI totals match server-derived values on seeded data.
-7. No floats appear in storage, schemas, or authoritative arithmetic.
+5. Cross-workspace access is denied with tests. **Met for Phase 4A student routes.**
+6. UI totals match server-derived values on seeded data. **Not met; frontend integration is Phase 4B.**
+7. No floats appear in storage, schemas, or authoritative arithmetic. **No money fields or arithmetic added in Phase 4A.**
+
+### Phase 4A evidence
+
+- `GET|POST /api/v1/workspaces/{workspace_id}/students`, `GET|PATCH /{student_id}`, `POST /{student_id}/archive`, `POST /{student_id}/restore`.
+- Search, active/archived/all filtering, stable ordering, bounded pagination (max 100 with defensive offset validation), trimmed input, Pydantic/DB length validation, and phone formats requiring at least three digits.
+- Owner/admin/tutor manage; viewer reads; unauthenticated requests are rejected; foreign-workspace and forged workspace attempts are denied.
+- Every successful mutation appends exactly one audit event in the same transaction; no-op archive/restore/update adds no event; audit failure rolls back create/update/archive/restore.
+- Archive/restore use row-level locking; independent concurrent transactions produce one transition and one audit event.
+- Tests run against the real `dueboard_app` role and confirm RLS isolation.
+- No migration was required; the existing `students` table and policies are used unchanged.
 
 ## Phase 5 — Reconciliation
 
