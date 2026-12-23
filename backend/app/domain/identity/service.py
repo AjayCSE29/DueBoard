@@ -4,13 +4,15 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.types import AuthenticatedUser
 from app.core.errors import AppError
 from app.db.context import set_workspace_context
-from app.domain.enums import Capability, WorkspaceRole
+from app.domain.audit.service import record_audit_event
+from app.domain.enums import ActorType, Capability, WorkspaceRole
 from app.domain.identity.capabilities import require_capability
 from app.domain.identity.models import Workspace, WorkspaceMember
 
@@ -104,3 +106,153 @@ def create_workspace(
     session.add(membership)
     session.flush()
     return WorkspaceAccess(workspace=workspace, role=WorkspaceRole.OWNER)
+
+
+def list_workspace_members(
+    session: Session,
+    workspace_id: uuid.UUID,
+    actor_role: str,
+) -> list[WorkspaceMember]:
+    require_capability(actor_role, Capability.VIEW_MEMBERS)
+    return list(
+        session.scalars(
+            select(WorkspaceMember)
+            .where(WorkspaceMember.workspace_id == workspace_id)
+            .order_by(WorkspaceMember.created_at, WorkspaceMember.id)
+        ).all()
+    )
+
+
+def _member_or_404(
+    session: Session,
+    workspace_id: uuid.UUID,
+    member_id: uuid.UUID,
+) -> WorkspaceMember:
+    member = session.scalar(
+        select(WorkspaceMember).where(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.id == member_id,
+        )
+    )
+    if member is None:
+        raise AppError(404, "member_not_found", "The workspace member was not found.")
+    return member
+
+
+def _owner_count(session: Session, workspace_id: uuid.UUID) -> int:
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(WorkspaceMember)
+            .where(
+                WorkspaceMember.workspace_id == workspace_id,
+                WorkspaceMember.role == WorkspaceRole.OWNER.value,
+            )
+        )
+        or 0
+    )
+
+
+def add_workspace_member(
+    session: Session,
+    *,
+    workspace_id: uuid.UUID,
+    actor: AuthenticatedUser,
+    actor_role: str,
+    target_user_id: uuid.UUID,
+    role: WorkspaceRole,
+) -> WorkspaceMember:
+    require_capability(actor_role, Capability.MANAGE_MEMBERS)
+    existing = session.scalar(
+        select(WorkspaceMember.id).where(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.user_id == target_user_id,
+        )
+    )
+    if existing is not None:
+        raise AppError(409, "member_exists", "This user is already a workspace member.")
+
+    member = WorkspaceMember(
+        workspace_id=workspace_id,
+        user_id=target_user_id,
+        role=role.value,
+    )
+    try:
+        with session.begin_nested():
+            session.add(member)
+            session.flush()
+    except IntegrityError as exc:
+        raise AppError(409, "member_exists", "This user is already a workspace member.") from exc
+
+    record_audit_event(
+        session,
+        workspace_id=workspace_id,
+        actor_user_id=actor.user_id,
+        actor_type=ActorType.USER,
+        action="workspace_member.added",
+        entity_type="workspace_member",
+        entity_id=member.id,
+        after_state={"user_id": str(member.user_id), "role": member.role},
+    )
+    return member
+
+
+def change_workspace_member_role(
+    session: Session,
+    *,
+    workspace_id: uuid.UUID,
+    actor: AuthenticatedUser,
+    actor_role: str,
+    member_id: uuid.UUID,
+    new_role: WorkspaceRole,
+) -> WorkspaceMember:
+    require_capability(actor_role, Capability.MANAGE_MEMBERS)
+    member = _member_or_404(session, workspace_id, member_id)
+    if member.role == new_role.value:
+        return member
+    if member.role == WorkspaceRole.OWNER.value and _owner_count(session, workspace_id) <= 1:
+        raise AppError(409, "last_owner", "A workspace must retain at least one owner.")
+
+    previous_role = member.role
+    member.role = new_role.value
+    session.flush()
+    record_audit_event(
+        session,
+        workspace_id=workspace_id,
+        actor_user_id=actor.user_id,
+        actor_type=ActorType.USER,
+        action="workspace_member.role_changed",
+        entity_type="workspace_member",
+        entity_id=member.id,
+        before_state={"role": previous_role},
+        after_state={"role": member.role},
+    )
+    return member
+
+
+def remove_workspace_member(
+    session: Session,
+    *,
+    workspace_id: uuid.UUID,
+    actor: AuthenticatedUser,
+    actor_role: str,
+    member_id: uuid.UUID,
+) -> None:
+    require_capability(actor_role, Capability.MANAGE_MEMBERS)
+    member = _member_or_404(session, workspace_id, member_id)
+    if member.role == WorkspaceRole.OWNER.value and _owner_count(session, workspace_id) <= 1:
+        raise AppError(409, "last_owner", "A workspace must retain at least one owner.")
+
+    removed_state = {"user_id": str(member.user_id), "role": member.role}
+    session.delete(member)
+    session.flush()
+    record_audit_event(
+        session,
+        workspace_id=workspace_id,
+        actor_user_id=actor.user_id,
+        actor_type=ActorType.USER,
+        action="workspace_member.removed",
+        entity_type="workspace_member",
+        entity_id=member_id,
+        before_state=removed_state,
+    )

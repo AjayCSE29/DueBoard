@@ -44,3 +44,27 @@ class WorkspaceCreateRequest(BaseModel):
         except ZoneInfoNotFoundError as exc:
             raise ValueError("timezone must be a valid IANA timezone.") from exc
         return value
+
+
+class WorkspaceMemberResponse(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    role: WorkspaceRole
+    created_at: datetime
+
+
+class WorkspaceMemberListResponse(BaseModel):
+    members: list[WorkspaceMemberResponse]
+
+
+class WorkspaceMemberCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: uuid.UUID
+    role: WorkspaceRole
+
+
+class WorkspaceMemberUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: WorkspaceRole

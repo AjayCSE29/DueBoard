@@ -71,6 +71,8 @@ npm run dev
 - `GET http://localhost:8000/health/live` — process liveness; no database dependency.
 - `GET http://localhost:8000/health/ready` — real database check; `503` if missing or unavailable.
 - `GET http://localhost:8000/docs` — OpenAPI UI in development/test only.
+- `GET /api/v1/workspaces/{id}/members` — owner/admin read-only member list.
+- `POST|PATCH|DELETE /api/v1/workspaces/{id}/members...` — owner-only membership changes.
 
 ## 4. Local PostgreSQL
 
@@ -176,7 +178,7 @@ The script requires:
 - a reachable PostgreSQL database with both `DATABASE_URL` (app role) and `MIGRATION_DATABASE_URL` (migrator role) configured, normally from `.env`;
 - no live AI or Supabase credentials.
 
-It runs a frozen backend install, Alembic upgrade + drift check, Ruff, strict mypy, pytest (including RLS/API integration tests as `dueboard_app`), then a clean frontend install and checks. It fails immediately and does not silently skip database checks. It applies migrations to the configured development database.
+It runs a frozen backend install, Alembic upgrade + drift check, Ruff, strict mypy, pytest (including owner-only membership, RLS, and API integration tests as `dueboard_app`), then a clean frontend install and checks. It fails immediately and does not silently skip database checks. It applies migrations to the configured development database.
 
 ## 7. Money formatting boundary
 
