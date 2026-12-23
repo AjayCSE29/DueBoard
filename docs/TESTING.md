@@ -203,11 +203,14 @@ A change is mergeable only when:
 | Alembic schema | Complete locally | `0002_identity_schema` clean upgrade, downgrade to base, re-upgrade |
 | Schema constraints | Complete | 9 tests covering money, statuses, uniqueness, periods, cross-tenant FKs |
 | RLS isolation | Complete locally | 79 tests as `dueboard_app` across all 16 business tables |
-| Demo authorization database | Complete locally | 23 adversarial PostgreSQL tests across real app/cleanup/migrator roles; function-owner and grant catalog checks |
+| Demo authorization database | Complete locally | 26 adversarial PostgreSQL tests across real app/cleanup/migrator roles; function-owner, grant, ceiling, and cleanup-signature checks |
 | JWT security | Complete (mocked) | 23 tests: ES256/RS256 and negative/rotation/cache cases |
 | Identity API | Complete locally | 15 tests: auth, isolation, workspace creation, owner-only member mutations, role matrix, last-owner guard |
 | Demo seed | Complete locally | 6 tests: idempotency, reset scope, production refusal, synthetic data |
-| Demo DB migration | Complete locally and in a fresh PG16 cluster | `0004` upgrade, downgrade to `0003`, re-upgrade, `alembic check`; role bootstrap applied by a fresh container |
+| Demo DB migration | Complete locally and in a fresh PG16 cluster | `0004`/`0005` upgrade plus `0005` downgrade/re-upgrade; `alembic check`; fresh role bootstrap container |
+| Demo session API | Complete locally | 16 FastAPI/PostgreSQL tests: issue/status/revoke/reset, auth separation, rate/capacity, proxy/IP, context binding, rollback, error redaction |
+| Demo proxy/IP resolution | Complete locally | 6 unit tests for trusted/untrusted peers, IPv4/IPv6, malformed/ambiguous chains, HMAC stability |
+| Demo cleanup CLI | Complete locally | 6 tests: executor-only URL, role verification, bounded batch, missing config, sanitized output |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
 | CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
@@ -271,6 +274,39 @@ The 23 new tests run against actual PostgreSQL roles, not mocked functions. They
 - function ownership, `search_path`, SECURITY DEFINER, PUBLIC EXECUTE denial, role attributes, memberships, RLS enablement, non-recursive policies, and table grants matching the ADR.
 
 `DEMO_ENABLED` is still false. No demo HTTP endpoint, middleware, worker, frontend mode, or public entry was added. ADR 0019 remains **Proposed** and Phase 3 remains **In progress**.
+
+### Phase 3B demo session API (23 December 2026)
+
+Observed locally:
+
+```text
+uv run alembic upgrade head          0005_demo_session_hardening
+uv run alembic check                 No new upgrade operations detected
+downgrade 0004 / upgrade head        passed; legacy signatures restored then hardened
+fresh PostgreSQL 16 + role bootstrap + migrations passed
+uv run ruff format --check .         passed
+uv run ruff check .                  passed
+uv run mypy app                      passed (62 source files)
+uv run pytest -q                     217 passed, 1 third-party warning
+python -m app.cli.demo_cleanup       sanitized deleted=0 result, exit 0
+```
+
+The 35 new tests cover:
+
+- demo disabled by default and all endpoints failing closed with `503 demo_unavailable`;
+- 256-bit token issuance, SHA-256 hash-only storage, no session/workspace IDs in responses, and token/IP absence from logs;
+- token returned only after a successful commit and no token on database failure;
+- invalid, expired, revoked, and idempotent-revocation behavior;
+- transaction-local demo context binding and no client-supplied IDs;
+- normal Bearer and demo header isolation on both route families;
+- per-IP, active-session, and daily limit enforcement mapped to `429`;
+- database-level ceilings rejecting null/zero/negative/excessive parameters;
+- trusted/untrusted/malformed `X-Forwarded-For`, IPv4/IPv6, and HMAC-only storage;
+- reset atomicity and rollback of revocation when the replacement issuance fails;
+- cleanup using database time, bounded batch size, the dedicated executor, and sanitized CLI output;
+- concurrent issuance preserving the per-IP limit.
+
+`DEMO_ENABLED` remains false in normal defaults. No frontend demo mode, browser token storage, public entry, scheduler, or demo business-data endpoint was added. ADR 0019 remains **Proposed** and Phase 3 remains **In progress**.
 
 ### Phase 3 execution (23 December 2026)
 

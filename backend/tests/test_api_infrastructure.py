@@ -155,3 +155,75 @@ def test_production_requires_supabase_auth_configuration() -> None:
         assert "SUPABASE_URL" in str(exc)
     else:
         raise AssertionError("Production startup without Supabase auth must fail.")
+
+
+def test_demo_is_disabled_by_default_and_needs_no_secret() -> None:
+    settings = Settings(_env_file=None, environment="test")
+
+    assert settings.demo_enabled is False
+    settings.validate_startup()
+
+
+def test_demo_configuration_ceilings_are_enforced() -> None:
+    for overrides in (
+        {"demo_token_ttl_seconds": 1801},
+        {"demo_issue_window_seconds": 901},
+        {"demo_issue_per_ip_limit": 6},
+        {"demo_max_active_sessions": 51},
+        {"demo_daily_limit": 501},
+        {"demo_issue_window_seconds": 0},
+        {"demo_issue_per_ip_limit": 0},
+        {"demo_max_active_sessions": 0},
+        {"demo_daily_limit": 0},
+    ):
+        try:
+            Settings(_env_file=None, environment="test", **overrides)
+        except ValidationError:
+            continue
+        raise AssertionError(f"Invalid demo setting was accepted: {overrides}")
+
+
+def test_demo_enabled_requires_a_strong_ip_hash_secret() -> None:
+    try:
+        Settings(
+            _env_file=None,
+            environment="test",
+            demo_ip_hash_secret="too-short",
+        )
+    except ValidationError as exc:
+        assert "DEMO_IP_HASH_SECRET" in str(exc)
+    else:
+        raise AssertionError("Short demo IP hash secrets must be rejected.")
+
+    settings = Settings(
+        _env_file=None,
+        environment="test",
+        demo_enabled=True,
+        demo_ip_hash_secret=None,
+    )
+    try:
+        settings.validate_startup()
+    except ValueError as exc:
+        assert "DEMO_IP_HASH_SECRET" in str(exc)
+    else:
+        raise AssertionError("Enabled demo without an IP hash secret must fail.")
+
+
+def test_demo_trusted_proxy_cidrs_are_normalized_and_validated() -> None:
+    settings = Settings(
+        _env_file=None,
+        environment="test",
+        demo_trusted_proxy_cidrs=["10.0.0.1/8", "2001:db8::/32"],
+    )
+    assert settings.demo_trusted_proxy_cidrs == ["10.0.0.0/8", "2001:db8::/32"]
+
+    try:
+        Settings(
+            _env_file=None,
+            environment="test",
+            demo_trusted_proxy_cidrs=["not-a-cidr"],
+        )
+    except ValidationError as exc:
+        assert "DEMO_TRUSTED_PROXY_CIDRS" in str(exc)
+    else:
+        raise AssertionError("Malformed trusted proxy CIDRs must be rejected.")

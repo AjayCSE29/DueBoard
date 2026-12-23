@@ -109,7 +109,7 @@ def _demo_session(
         with app_engine.connect() as connection, connection.begin():
             connection.execute(text("SELECT app.revoke_demo_session(:token)"), {"token": token})
         with cleanup_engine.connect() as connection, connection.begin():
-            connection.execute(text("SELECT app.cleanup_demo_sessions(1000, now())"))
+            connection.execute(text("SELECT app.cleanup_demo_sessions(1000)"))
         with migration_engine.connect() as connection, connection.begin():
             connection.execute(
                 text("DELETE FROM demo_sessions WHERE token_hash = :token"),
@@ -172,7 +172,7 @@ def test_cleanup_executor_can_execute_only_cleanup(
     cleanup_executor_engine: Engine,
 ) -> None:
     with cleanup_executor_engine.connect() as connection, connection.begin():
-        assert connection.scalar(text("SELECT app.cleanup_demo_sessions(10, now())")) is not None
+        assert connection.scalar(text("SELECT app.cleanup_demo_sessions(10)")) is not None
     _assert_permission_denied(
         cleanup_executor_engine,
         "SELECT * FROM app.create_demo_session("
@@ -220,7 +220,7 @@ def test_function_privilege_catalog_matches_adr(migrator_engine: Engine) -> None
         "revoke": "app.revoke_demo_session(text)",
         "is_active": "app.is_active_demo_session(uuid, uuid, text)",
         "is_demo": "app.is_demo_workspace(uuid)",
-        "cleanup": "app.cleanup_demo_sessions(integer, timestamptz)",
+        "cleanup": "app.cleanup_demo_sessions(integer)",
     }
     expected = {
         ("dueboard_app", "create"): True,
@@ -862,7 +862,7 @@ def test_failed_session_insert_rolls_back_cloned_workspace(
         with app_engine.connect() as connection, connection.begin():
             connection.execute(text("SELECT app.revoke_demo_session(:token)"), {"token": token})
         with cleanup_executor_engine.connect() as connection, connection.begin():
-            connection.execute(text("SELECT app.cleanup_demo_sessions(1000, now())"))
+            connection.execute(text("SELECT app.cleanup_demo_sessions(1000)"))
 
 
 def test_cleanup_deletes_only_demo_workspaces(
@@ -879,7 +879,7 @@ def test_cleanup_deletes_only_demo_workspaces(
         )
 
     with cleanup_executor_engine.connect() as connection, connection.begin():
-        assert connection.scalar(text("SELECT app.cleanup_demo_sessions(1000, now())")) >= 1
+        assert connection.scalar(text("SELECT app.cleanup_demo_sessions(1000)")) >= 1
 
     with migrator_engine.connect() as connection:
         assert (
@@ -936,7 +936,7 @@ def test_cleanup_cannot_delete_real_workspace_bound_session(
             )
 
         with cleanup_executor_engine.connect() as connection, connection.begin():
-            connection.execute(text("SELECT app.cleanup_demo_sessions(1000, now())"))
+            connection.execute(text("SELECT app.cleanup_demo_sessions(1000)"))
 
         with migrator_engine.connect() as connection:
             assert (
@@ -997,4 +997,126 @@ def test_provisioner_cannot_insert_non_demo_workspace(migrator_engine: Engine) -
                 "VALUES (:id, 'Real workspace attempt', 'UTC', 'INR', false, NULL, :creator)"
             ),
             {"id": workspace_id, "creator": str(uuid.uuid4())},
+        )
+
+
+def test_database_rate_ceilings_cannot_be_bypassed(
+    app_engine: Engine,
+    migrator_engine: Engine,
+) -> None:
+    attempts = (
+        {"window": 901, "ip_limit": 5, "active": 50, "daily": 500},
+        {"window": 900, "ip_limit": 6, "active": 50, "daily": 500},
+        {"window": 900, "ip_limit": 5, "active": 51, "daily": 500},
+        {"window": 900, "ip_limit": 5, "active": 50, "daily": 501},
+        {"window": 0, "ip_limit": 5, "active": 50, "daily": 500},
+        {"window": 900, "ip_limit": 0, "active": 50, "daily": 500},
+        {"window": 900, "ip_limit": 5, "active": 0, "daily": 500},
+        {"window": 900, "ip_limit": 5, "active": 50, "daily": 0},
+        {"window": -1, "ip_limit": 5, "active": 50, "daily": 500},
+        {"window": 900, "ip_limit": -1, "active": 50, "daily": 500},
+        {"window": 900, "ip_limit": 5, "active": -1, "daily": 500},
+        {"window": 900, "ip_limit": 5, "active": 50, "daily": -1},
+        {"window": None, "ip_limit": 5, "active": 50, "daily": 500},
+        {"window": 900, "ip_limit": None, "active": 50, "daily": 500},
+        {"window": 900, "ip_limit": 5, "active": None, "daily": 500},
+        {"window": 900, "ip_limit": 5, "active": 50, "daily": None},
+    )
+    token_hashes: list[str] = []
+    ip_hashes: list[str] = []
+    for attempt in attempts:
+        token_hash = _token_hash()
+        ip_hash = _ip_hash()
+        token_hashes.append(token_hash)
+        ip_hashes.append(ip_hash)
+        with (
+            app_engine.connect() as connection,
+            pytest.raises(DBAPIError),
+            connection.begin(),
+        ):
+            connection.execute(
+                text(
+                    "SELECT * FROM app.create_demo_session("
+                    ":token, now() + interval '5 minutes', :ip, :seed, "
+                    ":window, :ip_limit, :active, :daily)"
+                ),
+                {
+                    "token": token_hash,
+                    "ip": ip_hash,
+                    "seed": DEMO_SEED_VERSION,
+                    "window": attempt["window"],
+                    "ip_limit": attempt["ip_limit"],
+                    "active": attempt["active"],
+                    "daily": attempt["daily"],
+                },
+            )
+
+    with migrator_engine.connect() as connection:
+        assert (
+            connection.scalar(
+                text("SELECT count(*) FROM demo_sessions WHERE token_hash = ANY(:tokens)"),
+                {"tokens": token_hashes},
+            )
+            == 0
+        )
+        assert (
+            connection.scalar(
+                text("SELECT count(*) FROM demo_issuance_events WHERE ip_hash = ANY(:hashes)"),
+                {"hashes": ip_hashes},
+            )
+            == 0
+        )
+
+
+def test_stricter_database_limits_are_allowed(
+    app_engine: Engine,
+    cleanup_executor_engine: Engine,
+) -> None:
+    token_hash = _token_hash()
+    ip_hash = _ip_hash()
+    with app_engine.connect() as connection, connection.begin():
+        row = connection.execute(
+            text(
+                "SELECT session_id, workspace_id FROM app.create_demo_session("
+                ":token, now() + interval '5 minutes', :ip, :seed, "
+                "60, 1, 50, 500)"
+            ),
+            {"token": token_hash, "ip": ip_hash, "seed": DEMO_SEED_VERSION},
+        ).one()
+        assert row[0] is not None
+        assert (
+            connection.scalar(text("SELECT app.revoke_demo_session(:token)"), {"token": token_hash})
+            is True
+        )
+    with cleanup_executor_engine.connect() as connection, connection.begin():
+        connection.execute(text("SELECT app.cleanup_demo_sessions(100)"))
+
+
+def test_cleanup_uses_database_time_and_bounded_batch(
+    app_engine: Engine,
+    cleanup_executor_engine: Engine,
+    migrator_engine: Engine,
+) -> None:
+    _assert_permission_denied(app_engine, "SELECT app.cleanup_demo_sessions(1, now())")
+    for batch_size in (0, -1, 1001):
+        with (
+            cleanup_executor_engine.connect() as connection,
+            pytest.raises(DBAPIError),
+            connection.begin(),
+        ):
+            connection.execute(
+                text("SELECT app.cleanup_demo_sessions(:batch)"),
+                {"batch": batch_size},
+            )
+    with migrator_engine.connect() as connection:
+        assert (
+            connection.scalar(
+                text(
+                    "SELECT count(*) FROM pg_proc p "
+                    "JOIN pg_namespace n ON n.oid = p.pronamespace "
+                    "WHERE n.nspname = 'app' AND p.proname = 'cleanup_demo_sessions' "
+                    "AND pg_get_function_identity_arguments(p.oid) = 'p_batch_size integer'"
+                )
+            )
+            == 1
         )

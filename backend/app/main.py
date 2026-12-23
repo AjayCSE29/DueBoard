@@ -74,6 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if docs_enabled else None,
     )
     app.state.request_id_header = resolved_settings.request_id_header
+    app.state.settings = resolved_settings
 
     app.add_middleware(
         CORSMiddleware,
@@ -84,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Authorization",
             "Content-Type",
             "Idempotency-Key",
+            "X-Demo-Token",
             resolved_settings.request_id_header,
         ],
         expose_headers=[resolved_settings.request_id_header],

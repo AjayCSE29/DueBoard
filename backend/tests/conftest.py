@@ -122,6 +122,8 @@ def api_app(integration_settings: Settings) -> FastAPI:
         supabase_url=None,
         supabase_jwt_issuer=None,
         supabase_jwks_url=None,
+        demo_enabled=False,
+        demo_ip_hash_secret=None,
         log_level="WARNING",
     )
     return create_app(settings)

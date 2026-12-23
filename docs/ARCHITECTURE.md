@@ -149,7 +149,7 @@ Rules:
 - `auth/` verifies Supabase ES256/RS256 access tokens with cached JWKS, required claims, subject UUID validation, and bounded refresh/timeout. Identity endpoints receive only a verified user UUID.
 - `domain/identity/` resolves memberships and capabilities and implements `/api/v1/me`, `/me/workspaces`, workspace access, atomic workspace creation with the creator's owner membership, and owner-only membership add/update/remove. Admins can read the member list but cannot mutate it.
 - Migration `0002_identity_schema` creates all 16 tables, composite workspace foreign keys, the derived settlement view, RLS on every table, append-only audit permissions, and explicit app-role grants.
-- Migration `0004_demo_authorization` adds the ADR 0019 database boundary: immutable `demo.v1` template, demo session/rate tables, four dedicated roles, fixed-search-path `SECURITY DEFINER` functions, demo-only RLS policies, and explicit grants. No demo HTTP route, middleware, cleanup worker, frontend mode, or public enablement exists. `DEMO_ENABLED` remains false by absence of any enabled runtime path.
+- Migration `0004_demo_authorization` adds the ADR 0019 database boundary: immutable `demo.v1` template, demo session/rate tables, four dedicated roles, fixed-search-path `SECURITY DEFINER` functions, demo-only RLS policies, and explicit grants. Migration `0005_demo_session_hardening` adds database-enforced rate ceilings and removes caller-supplied cleanup time. Phase 3B adds the demo session API and a bounded cleanup CLI, but no frontend demo mode or public enablement. `DEMO_ENABLED` defaults to false and no demo path is exposed in normal configuration.
 - Demo seed/reset and audit/outbox helpers exist. No financial/product API or AI/notification workflow exists yet.
 
 ### 4.1 Layers
@@ -218,6 +218,22 @@ The outer issuance function is the only path that can clone. `dueboard_app` has 
 Demo tenant reads require transaction-local `app.current_demo_session_id`, `app.current_demo_workspace_id`, and `app.current_demo_token_hash`. Additive RLS policies call `app.is_active_demo_session`, which verifies the stored token hash, active status, expiry, session/workspace binding, and actual `workspaces.is_demo = true`. Forged, missing, expired, revoked, or cross-workspace context returns no rows. No policy queries `demo_sessions` recursively.
 
 Cloned rows are ordinary tenant rows under a fresh demo workspace, so existing composite foreign keys and constraints remain authoritative. Cleanup deletes only expired/revoked sessions' synthetic workspaces and refuses a session bound to a non-demo workspace.
+
+**Demo session HTTP lifecycle (implemented, disabled by default):**
+
+```
+POST   /api/v1/demo/sessions        public issuance (DEMO_ENABLED only)
+GET    /api/v1/demo/session         X-Demo-Token active-session status
+DELETE /api/v1/demo/session         idempotent X-Demo-Token revocation
+POST   /api/v1/demo/session/reset   revoke + issue in one transaction
+```
+
+- The raw token is a 256-bit random value returned once. Only its SHA-256 hash is stored; the token is never logged or placed in a URL. The API derives session and workspace IDs from the database, never from the browser.
+- Normal Authorization bearer authentication and demo `X-Demo-Token` authentication are mutually exclusive. Normal routes reject the demo header; demo routes reject any Authorization header.
+- Issuance resolves the client IP from `request.client.host`. Forwarding headers are ignored unless the immediate peer is in `DEMO_TRUSTED_PROXY_CIDRS`; the chain is parsed from the trusted end and malformed/ambiguous chains fail closed. Only `HMAC-SHA256(ip, DEMO_IP_HASH_SECRET)` is stored.
+- Issuance calls the database function inside one transaction and returns the token only after commit. Reset resolves the old session, revokes it, and issues a new session in the same transaction; failure rolls back the revocation. Revocation is idempotent and non-enumerating.
+- `DEMO_TOKEN_TTL_SECONDS` is capped at 30 minutes. API limit settings are capped at the database ceilings (900-second window, 5 per IP, 50 active, 500 daily). Stricter limits are allowed; values above the ceilings are rejected by the database.
+- The cleanup CLI runs as `dueboard_demo_cleanup_executor` using only `DEMO_CLEANUP_DATABASE_URL`, verifies its role, and calls only `app.cleanup_demo_sessions(batch_size)`. It emits only a sanitized deleted count and does not run on a scheduler.
 
 ### 4.4 Financial state machine
 

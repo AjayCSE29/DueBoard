@@ -95,6 +95,17 @@
 - Cleanup can select/delete only demo workspaces, updates only demo sessions/rate rows, and aborts deletion when a session is not bound to a demo workspace. Real tenant rows remain untouched.
 - Role bootstrap is in `infra/postgres/init/01-roles.sh`; roles are cluster-scoped. Downgrade removes demo objects and grants but keeps the roles/membership for a safe re-upgrade. The migration validates role attributes, memberships, function owners, and grant boundaries before use.
 
+**Demo session API and lifecycle (implemented; public demo disabled):**
+
+- `DEMO_ENABLED` defaults to false. When false, every demo endpoint returns `503 demo_unavailable`; missing demo configuration does not affect normal Supabase-authenticated routes.
+- Tokens are 256-bit random opaque values returned once. Only SHA-256 hashes are stored. Tokens, hashes, raw IPs, and student data are never logged. Tokens are never placed in URLs.
+- Normal bearer authentication and demo `X-Demo-Token` authentication are isolated. Normal routes reject the demo header; demo routes reject any Authorization header. Session/workspace IDs always come from the database, never client input.
+- The API sets transaction-local demo session/workspace/token-hash context and `app.current_workspace_id` in the same transaction as resolution. Client-provided IDs cannot grant access.
+- Issuance and reset return tokens only after a successful commit. Reset revokes and re-issues in one transaction; if new issuance fails, the old session remains active. Revocation is idempotent and does not enumerate session existence.
+- Database limits are authoritative: the API may choose lower values but cannot exceed a 900-second window, 5 issuances per IP/window, 50 active sessions, or 500 daily issuances. TTL is capped at 1800 seconds. PostgreSQL rejects invalid or excessive parameters.
+- Client IPs default to `request.client.host`. `X-Forwarded-For` is ignored unless the immediate peer is in an explicit trusted CIDR list; trusted chains are parsed from the trusted end, and malformed/ambiguous chains fail closed. Only HMAC-SHA256 with a server-only `DEMO_IP_HASH_SECRET` is stored.
+- The cleanup CLI uses only `DEMO_CLEANUP_DATABASE_URL`, verifies it connected as `dueboard_demo_cleanup_executor`, accepts a bounded batch size, calls only `app.cleanup_demo_sessions`, and reports only a sanitized count. It is not scheduled automatically and never uses the app or migrator URL.
+
 ## 7. Financial safety controls
 
 **Implemented schema controls (Phase 2):**
@@ -216,7 +227,7 @@ Phase 2 authorization review added explicit tests for owner-only membership writ
 - PQC audit checkpoints are a Phase 10 experiment and do not make the application “quantum-safe.”
 - Backup/restore and retention policies must be implemented and tested before real production data.
 - `anon`/`authenticated` revocation is conditional on those roles existing; local verification had no such roles.
-- Public demo entry is not implemented. The seeded demo workspace is hidden from the app role and the frontend does not bypass RLS. [ADR 0019](DECISIONS/0019-demo-authorization-boundary.md) remains **Proposed** pending security review and the Phase 5/7 financial APIs. Phase 3A implements its database/role/RLS layer only; there is no demo HTTP endpoint, authentication middleware, frontend mode, token storage, cleanup worker, or public enablement. `DEMO_ENABLED` remains false.
+- Public demo entry is not implemented. The seeded demo workspace is hidden from the app role and the frontend does not bypass RLS. [ADR 0019](DECISIONS/0019-demo-authorization-boundary.md) remains **Proposed** pending security review and the Phase 5/7 financial APIs. Phase 3A implements the database/role/RLS layer; Phase 3B adds the session API and bounded cleanup CLI. There is no frontend demo mode, browser token storage, scheduled cleanup, demo business-data API, or public enablement. `DEMO_ENABLED` remains false by default.
 - Playwright browser tests use a test-only Supabase-compatible session and intercepted API because no live Supabase project exists. This is not a production bypass and does not verify live token issuance.
 
 Do not claim a control exists until it is implemented and its test is observed passing.

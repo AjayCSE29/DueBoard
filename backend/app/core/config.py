@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import ipaddress
 import logging
 from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -34,6 +35,15 @@ class Settings(BaseSettings):
     demo_cleanup_database_url: str | None = None
     database_connect_timeout_seconds: int = Field(default=3, ge=1, le=30)
 
+    demo_enabled: bool = False
+    demo_token_ttl_seconds: int = Field(default=1800, ge=1, le=1800)
+    demo_ip_hash_secret: SecretStr | None = None
+    demo_trusted_proxy_cidrs: list[str] = Field(default_factory=list)
+    demo_issue_window_seconds: int = Field(default=900, ge=1, le=900)
+    demo_issue_per_ip_limit: int = Field(default=5, ge=1, le=5)
+    demo_max_active_sessions: int = Field(default=50, ge=1, le=50)
+    demo_daily_limit: int = Field(default=500, ge=1, le=500)
+
     supabase_url: str | None = None
     supabase_jwt_issuer: str | None = None
     supabase_jwks_url: str | None = None
@@ -56,6 +66,28 @@ class Settings(BaseSettings):
         if not value.startswith(("postgresql://", "postgresql+psycopg://")):
             raise ValueError("Database URLs must use PostgreSQL with Psycopg 3.")
         return value
+
+    @field_validator("demo_ip_hash_secret")
+    @classmethod
+    def validate_demo_ip_hash_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        if len(value.get_secret_value()) < 32:
+            raise ValueError("DEMO_IP_HASH_SECRET must be at least 32 characters.")
+        return value
+
+    @field_validator("demo_trusted_proxy_cidrs")
+    @classmethod
+    def validate_demo_trusted_proxy_cidrs(cls, value: list[str]) -> list[str]:
+        normalized: list[str] = []
+        for item in value:
+            try:
+                normalized.append(str(ipaddress.ip_network(item, strict=False)))
+            except ValueError as exc:
+                raise ValueError(
+                    "DEMO_TRUSTED_PROXY_CIDRS must contain valid IPv4/IPv6 CIDRs."
+                ) from exc
+        return normalized
 
     @field_validator("supabase_url", "supabase_jwt_issuer", "supabase_jwks_url")
     @classmethod
@@ -128,12 +160,21 @@ class Settings(BaseSettings):
             raise ValueError("SUPABASE_JWT_AUDIENCE must not be empty.")
         return issuer, jwks_url, self.supabase_jwt_audience
 
+    def trusted_demo_proxy_networks(
+        self,
+    ) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        return tuple(
+            ipaddress.ip_network(item, strict=False) for item in self.demo_trusted_proxy_cidrs
+        )
+
     def validate_startup(self) -> None:
-        """Fail fast when production configuration is incomplete."""
+        """Fail fast when production or enabled-demo configuration is incomplete."""
         if self.environment == "production" and not self.database_url:
             raise ValueError("DATABASE_URL is required when ENVIRONMENT=production.")
         if self.environment == "production" or self.supabase_url is not None:
             self.resolved_supabase_auth()
+        if self.demo_enabled and self.demo_ip_hash_secret is None:
+            raise ValueError("DEMO_IP_HASH_SECRET is required when DEMO_ENABLED=true.")
 
 
 @lru_cache(maxsize=1)

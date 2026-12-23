@@ -20,9 +20,12 @@ def get_jwt_verifier(request: Request) -> JWTVerifier | None:
 
 
 async def get_current_user(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     verifier: Annotated[JWTVerifier | None, Depends(get_jwt_verifier)],
 ) -> AuthenticatedUser:
+    if request.headers.get("x-demo-token") is not None:
+        raise AppError(401, "unauthorized", "Authentication failed.")
     if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials:
         raise AppError(401, "unauthorized", "Authentication is required.")
     if verifier is None:
