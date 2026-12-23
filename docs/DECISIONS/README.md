@@ -22,7 +22,7 @@ ADRs capture choices that are costly to reverse. Each record states context, dec
 | [0016](0016-composite-workspace-foreign-keys.md) | Composite workspace-aware foreign keys | Accepted | 2026-12-23 |
 | [0017](0017-owner-only-membership-mutations.md) | Owner-only workspace membership mutations | Accepted | 2026-12-23 |
 | [0018](0018-frontend-shell-and-data-stack.md) | Frontend shell, authentication, typed data stack, and demo boundary | Accepted | 2026-12-23 |
-| [0019](0019-demo-authorization-boundary.md) | Secure public-demo authorization boundary (refined proposal) | **Proposed** | 2026-12-23 |
+| [0019](0019-demo-authorization-boundary.md) | Secure public-demo authorization boundary (privilege-graph review) | **Proposed** | 2026-12-23 |
 
 ## When to add an ADR
 
