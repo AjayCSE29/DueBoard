@@ -1,4 +1,4 @@
-import { CalendarDays, Clock3, Coins, Fingerprint, ShieldCheck } from 'lucide-react'
+import { CalendarDays, Clock3, Coins, Fingerprint, FlaskConical, ShieldCheck } from 'lucide-react'
 
 import { PageHeader } from '../../components/page-header'
 import { BackendPendingState } from '../../components/states'
@@ -13,6 +13,7 @@ export function OverviewPage() {
   const { selectedWorkspace, detail, role } = useWorkspace()
   const workspace = detail ?? selectedWorkspace
 
+  if (auth.mode === 'demo') return <DemoOverview />
   if (!workspace || !role) return null
 
   return (
@@ -82,6 +83,38 @@ export function OverviewPage() {
           <p className="mt-3 border-t border-neutral-100 pt-3 text-xs leading-5 text-neutral-500">
             Roles are resolved by the backend from workspace membership. The frontend cannot grant
             access by changing a URL or role parameter.
+          </p>
+        </aside>
+      </section>
+    </div>
+  )
+}
+
+function DemoOverview() {
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Synthetic demo"
+        title="Demo workspace"
+        description="This tab has an isolated synthetic session. Business-data APIs are not implemented in this phase, so no student, fee, payment or reconciliation records are loaded."
+        actions={<Badge tone="warning">Synthetic demo — not real data</Badge>}
+      />
+      <section className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <BackendPendingState
+          area="Synthetic demo data"
+          description="The database contains a synthetic template, but Phase 3C does not expose demo business-data endpoints. The Overview deliberately shows no fabricated totals, balances or payment statuses."
+        />
+        <aside className="border border-amber-200 bg-amber-50 p-5 text-amber-950">
+          <div className="flex items-center gap-2">
+            <FlaskConical aria-hidden="true" className="size-5" />
+            <h2 className="text-sm font-semibold">Fictional workspace</h2>
+          </div>
+          <p className="mt-2 text-sm leading-6">
+            This session is not a normal signed-in user and has no real tenant access. Session and
+            workspace identifiers are never sent to the browser.
+          </p>
+          <p className="mt-3 border-t border-amber-200 pt-3 text-xs leading-5">
+            Use Reset demo for a fresh isolated synthetic session, or Exit demo to revoke it.
           </p>
         </aside>
       </section>

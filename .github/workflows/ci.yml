@@ -19,13 +19,53 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dueboard_ci
+          POSTGRES_PASSWORD: dueboard_ci_admin
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dueboard_ci -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     defaults:
       run:
         working-directory: frontend
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install Python 3.13
+        working-directory: backend
+        run: uv python install 3.13
+
+      - name: Install backend dependencies for demo browser tests
+        working-directory: backend
+        run: uv sync --frozen --python 3.13
+
+      - name: Create local CI database roles
+        working-directory: .
+        env:
+          POSTGRES_USER: dueboard_ci
+          PGPASSWORD: dueboard_ci_admin
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+          DB_MIGRATOR_PASSWORD: dueboard_ci_migrator
+          DB_APP_PASSWORD: dueboard_ci_app
+          DB_CLEANUP_EXECUTOR_PASSWORD: dueboard_ci_cleanup
+        run: bash infra/postgres/init/01-roles.sh
 
       - name: Set up Node 24
         uses: actions/setup-node@v7
@@ -56,6 +96,10 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Browser tests
+        env:
+          DATABASE_URL: postgresql+psycopg://dueboard_app:dueboard_ci_app@127.0.0.1:5432/dueboard
+          MIGRATION_DATABASE_URL: postgresql+psycopg://dueboard_migrator:dueboard_ci_migrator@127.0.0.1:5432/dueboard
+          DEMO_CLEANUP_DATABASE_URL: postgresql+psycopg://dueboard_demo_cleanup_executor:dueboard_ci_cleanup@127.0.0.1:5432/dueboard
         run: npm run test:e2e
 
   backend:

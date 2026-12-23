@@ -25,13 +25,13 @@ export function ConfigScreen({ issues }: { issues: string[] }) {
         <div className="mt-5 space-y-2 text-sm leading-6 text-neutral-600">
           <p>Required public variables:</p>
           <ul className="list-inside list-disc font-mono text-xs">
-            <li>VITE_API_BASE_URL</li>
-            <li>VITE_SUPABASE_URL</li>
-            <li>VITE_SUPABASE_ANON_KEY</li>
+            <li>VITE_API_BASE_URL (both modes)</li>
+            <li>VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (normal sign-in)</li>
+            <li>VITE_DEMO_ENTRY_ENABLED=true to allow demo entry without Supabase config</li>
           </ul>
           <p>
             Only public Supabase anon credentials belong in the frontend. Never add a service-role,
-            database, or AI provider key.
+            database, or AI provider key. The synthetic demo uses no Supabase client.
           </p>
         </div>
       </section>

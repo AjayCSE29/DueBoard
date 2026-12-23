@@ -66,15 +66,16 @@ def _issued_response(
 @router.post("/sessions", response_model=DemoSessionResponse, status_code=201)
 def create_demo_session_endpoint(
     request: Request,
+    response: Response,
     settings: Annotated[Settings, Depends(require_demo_enabled)],
     database: Annotated[Database, Depends(get_database)],
 ) -> DemoSessionResponse:
     reject_bearer_authentication(request)
     ip_hash = _client_ip_hash(request, settings)
     token = generate_demo_token()
-    expires_at = demo_expiry(settings)
 
     with database.session() as session, session.begin():
+        expires_at = demo_expiry(session, settings)
         issued = issue_demo_session(
             session,
             token_hash=hash_demo_token(token),
@@ -83,6 +84,8 @@ def create_demo_session_endpoint(
             settings=settings,
         )
 
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return _issued_response(token, issued.expires_at, issued.seed_version)
 
 
@@ -111,6 +114,7 @@ def delete_demo_session_endpoint(
 @router.post("/session/reset", response_model=DemoSessionResponse, status_code=201)
 def reset_demo_session_endpoint(
     request: Request,
+    response: Response,
     token: Annotated[str, Depends(get_demo_token)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     database: Annotated[Database, Depends(get_database)],
@@ -118,9 +122,9 @@ def reset_demo_session_endpoint(
     ip_hash = _client_ip_hash(request, settings)
     old_token_hash = hash_demo_token(token)
     new_token = generate_demo_token()
-    expires_at = demo_expiry(settings)
 
     with database.session() as session, session.begin():
+        expires_at = demo_expiry(session, settings)
         resolved = resolve_demo_session(session, old_token_hash)
         if resolved is None:
             raise AppError(
@@ -143,4 +147,6 @@ def reset_demo_session_endpoint(
             settings=settings,
         )
 
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return _issued_response(new_token, issued.expires_at, issued.seed_version)

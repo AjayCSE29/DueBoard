@@ -1,14 +1,12 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
-import type { AppEnv } from './env'
-
 let cachedClient: SupabaseClient | null = null
 let cachedKey = ''
 
-export function createSupabaseClient(env: AppEnv): SupabaseClient {
-  const key = `${env.VITE_SUPABASE_URL}\u0000${env.VITE_SUPABASE_ANON_KEY}`
+export function createSupabaseClient(url: string, anonKey: string): SupabaseClient {
+  const key = `${url}\u0000${anonKey}`
   if (cachedClient && cachedKey === key) return cachedClient
-  cachedClient = createClient(env.VITE_SUPABASE_URL, env.VITE_SUPABASE_ANON_KEY, {
+  cachedClient = createClient(url, anonKey, {
     auth: {
       persistSession: true,
       autoRefreshToken: true,

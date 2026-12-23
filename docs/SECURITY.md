@@ -1,7 +1,7 @@
 # DueBoard — Security and Privacy
 
-**Version:** 0.3 (Phase 3)
-**Status:** Backend authentication/RLS/audit controls remain implemented and tested. The frontend now uses a public Supabase anon configuration, server-derived role visibility, a typed API client, and honest configuration/session-expiry states. Live Supabase JWKS and browser sign-in verification remain unavailable because no project credentials exist. Demo entry is blocked by the missing safe backend demo boundary. Financial workflows and uploads remain later phases.
+**Version:** 0.4 (Phase 3)
+**Status:** Backend authentication/RLS/audit controls, the isolated demo session boundary, and the frontend normal/demo mode split are implemented and tested. The demo uses `sessionStorage`-only opaque tokens, a persistent synthetic banner, and real backend lifecycle endpoints, and remains disabled by default. Live Supabase JWKS and browser sign-in verification remain unavailable because no project credentials exist. Demo business-data APIs and financial workflows remain later phases.
 
 ## 1. Security objectives
 
@@ -28,11 +28,12 @@
 
 ## 3. Trust boundaries and actors
 
-- **Anonymous visitor:** may access the public landing page. The public demo workflow is not enabled in Phase 2; demo rows are hidden from ordinary app-role access.
+- **Anonymous visitor:** may access the public landing page. A synthetic demo session is available only when `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` are explicitly enabled; demo rows remain hidden from ordinary app-role access.
 - **Authenticated user:** verified via Supabase Auth; authorized only through workspace membership.
 - **Workspace member roles:** owner, admin, tutor, viewer, capability-checked server-side.
 - **API service:** trusted to enforce authorization; holds DB and provider credentials.
-- **Worker (future):** will process the outbox with a narrow DB role; no worker runs in Phase 2.
+- **Demo visitor:** has an opaque demo token and one isolated synthetic workspace; not a normal authenticated user.
+- **Worker (future):** will process the outbox with a narrow DB role; the cleanup CLI is separate and unscheduled.
 - **External providers:** Supabase, DeepSeek, hosting platforms; untrusted for correctness and availability.
 - **Hostile input:** CSV cells, filenames, free text, model output, JWTs from unknown issuers.
 
@@ -105,6 +106,16 @@
 - Database limits are authoritative: the API may choose lower values but cannot exceed a 900-second window, 5 issuances per IP/window, 50 active sessions, or 500 daily issuances. TTL is capped at 1800 seconds. PostgreSQL rejects invalid or excessive parameters.
 - Client IPs default to `request.client.host`. `X-Forwarded-For` is ignored unless the immediate peer is in an explicit trusted CIDR list; trusted chains are parsed from the trusted end, and malformed/ambiguous chains fail closed. Only HMAC-SHA256 with a server-only `DEMO_IP_HASH_SECRET` is stored.
 - The cleanup CLI uses only `DEMO_CLEANUP_DATABASE_URL`, verifies it connected as `dueboard_demo_cleanup_executor`, accepts a bounded batch size, calls only `app.cleanup_demo_sessions`, and reports only a sanitized count. It is not scheduled automatically and never uses the app or migrator URL.
+- TTL is based on PostgreSQL transaction time, avoiding application/database clock skew at the 30-minute maximum. Successful issuance/reset responses are non-cacheable (`Cache-Control: no-store`, `Pragma: no-cache`); `429` responses carry a bounded `Retry-After` and the standard safe error envelope.
+
+**Frontend demo session controls (implemented; disabled by default):**
+
+- `DEMO_ENABLED=false` and `VITE_DEMO_ENTRY_ENABLED=false` are the normal defaults. The frontend flag only controls visibility; it is never authorization. Missing API configuration blocks both modes; missing Supabase configuration blocks only normal sign-in.
+- Normal Supabase auth and demo auth have an explicit mode discriminator. A demo visitor is not represented as a normal user. The API client attaches exactly one credential header per request and strips conflicting credentials.
+- Demo tokens are stored only in `sessionStorage` under `dueboard.demoToken`; no localStorage, cookies, URL parameters, console logs, analytics, or error-reporting payloads include the token. The token is never put into React state or returned by the storage service.
+- On reload, the token is not trusted until `GET /api/v1/demo/session` confirms an active session. Only HTTP 401 (invalid, expired, revoked) clears the token. Transient 429/500/503, network, and malformed-response failures retain the token and expose a manual Retry verification action; no replacement session is created automatically. Session/workspace IDs stay server-side.
+- Before issuance, the frontend verifies that `sessionStorage` is accessible and can store a 64-character token. If storage is unavailable, issuance fails before creating a backend session. If a post-issuance write still fails, the new token is used for a best-effort server-side revocation and never logged. Entry stores a token only after a successful issuance response. Reset replaces the token only after success. Exit always clears local storage, even when server-side revocation cannot be confirmed, and reports the limitation honestly.
+- Demo mode reuses the normal shell but uses a synthetic workspace adapter and shows a persistent `Synthetic demo — not real data` banner. No member data, workspace IDs, financial totals, payment states, or fabricated API success is displayed. Settings exposes a demo-safe notice rather than member administration.
 
 ## 7. Financial safety controls
 
@@ -128,7 +139,7 @@
 ## 8. Secrets management
 
 - Server secrets live in Railway/Vercel/Supabase secret stores or local `.env` (ignored).
-- Frontend environment variables are public; only `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_BASE_URL`, and demo flags are allowed. Never `VITE_*` service-role or AI keys.
+- Frontend environment variables are public; only `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_BASE_URL`, and `VITE_DEMO_ENTRY_ENABLED` are allowed. Never `VITE_*` service-role, database, cleanup, HMAC, or AI keys.
 - `.env.example` contains placeholders only. Secret scanning runs in CI.
 - Logs, error envelopes, and analytics must not include tokens, keys, prompts, statement text, phone numbers, or transaction references.
 - Rotate any suspected-exposed credential immediately; document the event without recording the secret.
@@ -227,7 +238,8 @@ Phase 2 authorization review added explicit tests for owner-only membership writ
 - PQC audit checkpoints are a Phase 10 experiment and do not make the application “quantum-safe.”
 - Backup/restore and retention policies must be implemented and tested before real production data.
 - `anon`/`authenticated` revocation is conditional on those roles existing; local verification had no such roles.
-- Public demo entry is not implemented. The seeded demo workspace is hidden from the app role and the frontend does not bypass RLS. [ADR 0019](DECISIONS/0019-demo-authorization-boundary.md) remains **Proposed** pending security review and the Phase 5/7 financial APIs. Phase 3A implements the database/role/RLS layer; Phase 3B adds the session API and bounded cleanup CLI. There is no frontend demo mode, browser token storage, scheduled cleanup, demo business-data API, or public enablement. `DEMO_ENABLED` remains false by default.
+- Public demo access is disabled by default. [ADR 0019](DECISIONS/0019-demo-authorization-boundary.md) remains **Proposed** pending security review and the Phase 5/7 financial APIs. Phase 3A/3B implement the database/session/cleanup layers; Phase 3C adds the frontend demo mode with sessionStorage-only tokens. There is no scheduled cleanup, demo business-data API, financial workflow, or public enablement. `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` remain false by default.
+- Demo browser tests use a real local FastAPI/PostgreSQL backend. Normal authenticated browser tests still use a test-only Supabase-compatible session and intercepted identity API; live Supabase issuance remains unverified.
 - Playwright browser tests use a test-only Supabase-compatible session and intercepted API because no live Supabase project exists. This is not a production bypass and does not verify live token issuance.
 
 Do not claim a control exists until it is implemented and its test is observed passing.

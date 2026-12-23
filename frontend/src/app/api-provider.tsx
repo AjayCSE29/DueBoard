@@ -11,6 +11,15 @@ export function ApiProvider({ env, children }: { env: AppEnv; children: ReactNod
   const { showToast } = useToast()
 
   const onUnauthorized = useCallback(() => {
+    if (auth.mode === 'demo') {
+      showToast({
+        title: 'Demo session expired',
+        description: 'Start a new synthetic demo to continue.',
+        variant: 'error',
+      })
+      auth.handleUnauthorized()
+      return
+    }
     showToast({
       title: 'Session expired',
       description: 'Please sign in again to continue.',
@@ -23,10 +32,10 @@ export function ApiProvider({ env, children }: { env: AppEnv; children: ReactNod
     () =>
       new ApiClient({
         baseUrl: env.VITE_API_BASE_URL,
-        getAccessToken: auth.getAccessToken,
+        getCredential: auth.getCredential,
         onUnauthorized,
       }),
-    [auth.getAccessToken, env.VITE_API_BASE_URL, onUnauthorized],
+    [auth.getCredential, env.VITE_API_BASE_URL, onUnauthorized],
   )
 
   return <ApiContext.Provider value={client}>{children}</ApiContext.Provider>

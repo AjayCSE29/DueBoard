@@ -10,8 +10,8 @@ test.describe('authentication and workspace flow', () => {
     await page.goto('/overview')
     await expect(page).toHaveURL(/\/sign-in/)
     await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
-    await expect(page.getByText('Synthetic demo entry')).toBeVisible()
-    await expect(page.getByText(/not exposed in this build/i)).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Synthetic demo entry' })).toBeVisible()
+    await expect(page.getByText(/Synthetic demo entry is disabled in this build/i)).toBeVisible()
     await page.screenshot({ path: `${EVIDENCE}/mobile-sign-in-390.png`, fullPage: true })
 
     await page.getByLabel('Email').fill('not-an-email')

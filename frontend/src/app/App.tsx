@@ -6,7 +6,6 @@ import { ToastProvider } from '../components/ui/toast'
 import { AuthProvider } from '../features/auth/auth-provider'
 import { readEnvironment, type AppEnv } from '../lib/env'
 import { createQueryClient } from '../lib/query-client'
-import { createSupabaseClient } from '../lib/supabase'
 import { ApiProvider } from './api-provider'
 import { ConfigScreen } from './config-screen'
 import { appRoutes } from './router'
@@ -18,14 +17,13 @@ export function App() {
 }
 
 function ConfiguredApp({ env }: { env: AppEnv }) {
-  const supabase = useMemo(() => createSupabaseClient(env), [env])
   const queryClient = useMemo(() => createQueryClient(), [])
   const router = useMemo(() => createBrowserRouter(appRoutes), [])
 
   return (
     <ToastProvider>
       <QueryClientProvider client={queryClient}>
-        <AuthProvider client={supabase}>
+        <AuthProvider env={env}>
           <ApiProvider env={env}>
             <RouterProvider router={router} />
           </ApiProvider>

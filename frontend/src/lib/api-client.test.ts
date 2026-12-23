@@ -1,15 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
-import { ApiClient, ApiError, userFacingError } from './api-client'
+import { ApiClient, ApiError, userFacingError, type ApiCredential } from './api-client'
 
 const schema = z.object({ value: z.string() })
 
-function client(overrides?: { token?: string | null; onUnauthorized?: () => void }): ApiClient {
+function client(overrides?: {
+  credential?: ApiCredential | null
+  onUnauthorized?: () => void
+}): ApiClient {
   return new ApiClient({
     baseUrl: 'http://api.test',
-    getAccessToken: () =>
-      Promise.resolve(overrides?.token === undefined ? 'token' : overrides.token),
+    getCredential: () =>
+      Promise.resolve(
+        overrides?.credential === undefined
+          ? { type: 'bearer', token: 'token' }
+          : overrides.credential,
+      ),
     onUnauthorized: overrides?.onUnauthorized,
   })
 }
@@ -19,14 +26,66 @@ afterEach(() => {
 })
 
 describe('ApiClient', () => {
-  it('attaches the bearer token and parses typed responses', async () => {
+  it('attaches only the bearer credential and parses typed responses', async () => {
     const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
-      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer token')
+      const headers = new Headers(init?.headers)
+      expect(headers.get('Authorization')).toBe('Bearer token')
+      expect(headers.get('X-Demo-Token')).toBeNull()
       return Promise.resolve(new Response(JSON.stringify({ value: 'ok' }), { status: 200 }))
     })
     vi.stubGlobal('fetch', fetchMock)
 
     await expect(client().request('/test', schema)).resolves.toEqual({ value: 'ok' })
+  })
+
+  it('attaches only the demo credential', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers)
+        expect(headers.get('X-Demo-Token')).toBe('demo-token')
+        expect(headers.get('Authorization')).toBeNull()
+        return Promise.resolve(new Response(JSON.stringify({ value: 'ok' }), { status: 200 }))
+      }),
+    )
+
+    await expect(
+      client({ credential: { type: 'demo', token: 'demo-token' } }).request('/test', schema),
+    ).resolves.toEqual({ value: 'ok' })
+  })
+
+  it('sends no credential for an explicit anonymous request', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers)
+        expect(headers.get('Authorization')).toBeNull()
+        expect(headers.get('X-Demo-Token')).toBeNull()
+        return Promise.resolve(new Response(JSON.stringify({ value: 'ok' }), { status: 200 }))
+      }),
+    )
+
+    await expect(
+      client().request('/test', schema, { method: 'POST', auth: 'none' }),
+    ).resolves.toEqual({ value: 'ok' })
+  })
+
+  it('never sends both credentials even if a caller supplies a conflicting header', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = new Headers(init?.headers)
+        expect(headers.get('Authorization')).toBe('Bearer token')
+        expect(headers.get('X-Demo-Token')).toBeNull()
+        return Promise.resolve(new Response(JSON.stringify({ value: 'ok' }), { status: 200 }))
+      }),
+    )
+
+    await expect(
+      client().request('/test', schema, {
+        headers: { Authorization: 'Bearer wrong', 'X-Demo-Token': 'wrong' },
+      }),
+    ).resolves.toEqual({ value: 'ok' })
   })
 
   it('normalizes a 401 error and invokes unauthorized handling', async () => {
@@ -57,6 +116,7 @@ describe('ApiClient', () => {
     [403, 'forbidden', 'You do not have permission.'],
     [404, 'not_found', 'Not found.'],
     [422, 'validation_error', 'Invalid data.'],
+    [429, 'demo_rate_limited', 'Too many.'],
     [503, 'database_unavailable', 'Unavailable.'],
   ])('normalizes HTTP %i errors', async (status, code, message) => {
     vi.stubGlobal(
@@ -68,8 +128,10 @@ describe('ApiClient', () => {
     await expect(client().request('/test', schema)).rejects.toMatchObject({ status, code, message })
   })
 
-  it('rejects when no access token is available', async () => {
-    await expect(client({ token: null }).request('/test', schema)).rejects.toBeInstanceOf(ApiError)
+  it('rejects when no credential is available', async () => {
+    await expect(client({ credential: null }).request('/test', schema)).rejects.toBeInstanceOf(
+      ApiError,
+    )
   })
 
   it('normalizes network failures', async () => {

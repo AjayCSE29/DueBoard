@@ -89,3 +89,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
 }
+
+export function DemoWorkspaceProvider({ children }: { children: ReactNode }) {
+  const value = useMemo<WorkspaceContextValue>(
+    () => ({
+      selectedWorkspaceId: null,
+      selectedWorkspace: null,
+      detail: null,
+      role: null,
+      workspaces: [],
+      isLoading: false,
+      error: null,
+      setSelectedWorkspaceId: () => undefined,
+      refetch: () => undefined,
+    }),
+    [],
+  )
+  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
+}

@@ -5,7 +5,7 @@
 - **Decision owners:** Engineering / security review
 - **Related:** ADR 0014, ADR 0017, ADR 0018
 - **Affects:** Phase 3 demo closeout, Phase 5 reconciliation APIs, Phase 7 receipts, Phase 8 security verification, Phase 9 public deployment
-- **Implementation status:** Phase 3A implements the database/role/RLS layer (migration `0004_demo_authorization`); Phase 3B implements database hardening (`0005_demo_session_hardening`), the `X-Demo-Token` session API, IP/proxy handling, and a bounded cleanup CLI. Security review is still required. `DEMO_ENABLED` defaults to false. No frontend demo mode, browser token storage, scheduler, demo business-data API, or public enablement exists.
+- **Implementation status:** Phase 3A implements the database/role/RLS layer (migration `0004_demo_authorization`); Phase 3B implements database hardening (`0005_demo_session_hardening`), the `X-Demo-Token` session API, PostgreSQL-clock TTL, safe response headers, IP/proxy handling, and a bounded cleanup CLI; Phase 3C implements the frontend demo mode with `sessionStorage`-only tokens, persistent synthetic banner, and real-backend browser tests. Security review is still required. `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` default to false. No scheduler, demo business-data API, financial workflow, or public enablement exists.
 
 ## 1. Executive decision
 
@@ -609,8 +609,8 @@ Estimated effort: **8–12 engineer-days** plus security review and Phase 5/7 de
 
 ## 12. Explicit limitations and remaining risks
 
-- Phase 3B security review should focus on trusted-proxy configuration, HMAC secret strength/rotation, reset versus issuance rate-limit interaction, cleanup credential storage, and log redaction. Local API/proxy/cleanup tests exist; no load, abuse, or penetration test has been performed.
-- This ADR remains a **proposal**. Phase 3A/3B implement the database/role/RLS layer, session API, and bounded cleanup CLI only. No frontend path, browser token storage, scheduler, demo business-data API, or public enablement is implemented or exposed.
+- Phase 3B/3C security review should focus on trusted-proxy configuration, HMAC secret strength/rotation, reset versus issuance rate-limit interaction, cleanup credential storage, browser token lifetime/storage, cross-tab semantics, persistent banner clarity, and log redaction. Local API/proxy/cleanup/frontend tests and demo browser tests against a real backend/PostgreSQL exist; no load, abuse, or penetration test has been performed.
+- This ADR remains a **proposal**. Phase 3A/3B/3C implement the database/role/RLS layer, session API, bounded cleanup CLI, and isolated frontend demo mode only. No scheduler, demo business-data API, financial workflow, or public enablement is implemented or exposed.
 - No complete demo can be delivered before Phase 5 confirmation/allocation and Phase 7 receipt APIs exist. Phase 3 remains in progress and its end-to-end demo criterion remains unmet.
 - Normal Supabase/JWKS verification remains unverified live; the demo recommendation intentionally avoids that dependency but does not solve normal-auth verification.
 - Opaque bearer tokens are replayable until expiry; TTL, revocation, synthetic-only scope, and rate limits reduce but do not eliminate this. HTTPS and no token logging are mandatory.

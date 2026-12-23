@@ -8,8 +8,8 @@ DueBoard is a fee-operations and payment-reconciliation workspace for independen
 
 DueBoard records obligations, imports bank/UPI statement CSVs, proposes evidence-backed matches, and asks a human to confirm every payment. It does **not** process payments, hold funds, collect banking credentials, or treat an AI suggestion as financial truth.
 
-> **Project status: Phase 3 — frontend design system and application shell.**
-> The responsive authenticated shell, exact desktop/mobile navigation, sign-in, workspace selection and creation, role-aware settings/member management, shared design system, and honest backend-pending states are implemented and verified with unit and real-browser tests. Financial workflows remain blocked by missing backend APIs. Public synthetic demo entry remains blocked because the backend has no safe demo authorization boundary. Live Supabase verification was not possible because no project credentials are configured. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
+> **Project status: Phase 3 — frontend shell and isolated synthetic demo session.**
+> The responsive authenticated shell, navigation, sign-in, workspace selection/creation, role-aware settings/member management, shared design system, and honest backend-pending states are implemented. Phase 3A/3B add the isolated demo database/session API; Phase 3C adds the frontend demo mode with `sessionStorage`-only tokens, a persistent synthetic banner, reset, exit, and restore. The demo is disabled by default (`DEMO_ENABLED=false`, `VITE_DEMO_ENTRY_ENABLED=false`), has no demo business-data APIs, and is not a complete financial demo. Live Supabase verification was not possible because no project credentials are configured. See [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Product thesis
 
@@ -21,12 +21,12 @@ The product wedge is reconciliation: import a messy statement, surface plausible
 
 - **Frontend:** React 19, strict TypeScript, Vite, Tailwind CSS 4, React Router, TanStack Query, Supabase JS, React Hook Form + Zod, Vitest, Playwright, Lucide React. The application shell and shared design system are implemented; Recharts remains available for later reports.
 - **Backend:** Python 3.13 via uv, FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2, Alembic, Psycopg 3, HTTPX, PyJWT with `cryptography`.
-- **Database:** PostgreSQL 16 with 16 workspace-scoped business tables, composite workspace foreign keys, explicit constraints/indexes, and migrations `0002_identity_schema` and `0003_owner_membership`.
+- **Database:** PostgreSQL 16 with 16 workspace-scoped business tables, three demo authorization tables, composite workspace foreign keys, explicit constraints/indexes, and reversible migrations through `0005_demo_session_hardening`.
 - **Financial model:** integer paise only; obligation lifecycle (`active`, `waived`, `cancelled`) is stored, while settlement (`pending`, `partially_paid`, `paid`) is derived from posted allocations in `fee_obligation_balances`.
 - **Tenant security:** RLS on every business table, transaction-local user/workspace context, `dueboard_app` non-owner role with `NOBYPASSRLS`, append-only audit permissions, and owner-only membership writes.
 - **Identity and roles:** ES256/RS256 Supabase access-token verification via JWKS. Owner alone manages settings and members; admin/tutor manage business resources; admin can read audit and the member list; viewer is read-only.
-- **Endpoints:** `GET /health/live`, `GET /health/ready`, `GET /api/v1/me`, `GET /api/v1/me/workspaces`, `GET /api/v1/workspaces/{id}`, `POST /api/v1/workspaces`, and `/api/v1/workspaces/{id}/members` (`GET` owner/admin; `POST`/`PATCH`/`DELETE` owner only).
-- **Demo:** deterministic synthetic `demo.v1` workspace exists in the seed, but the frontend cannot expose it safely because the backend hides demo rows from ordinary app-role access and has no public demo authorization API. The sign-in screen states this limitation honestly.
+- **Endpoints:** `GET /health/live`, `GET /health/ready`, `GET /api/v1/me`, `GET /api/v1/me/workspaces`, `GET /api/v1/workspaces/{id}`, `POST /api/v1/workspaces`, and `/api/v1/workspaces/{id}/members` (`GET` owner/admin; `POST`/`PATCH`/`DELETE` owner only). Demo lifecycle: `POST /api/v1/demo/sessions`, `GET|DELETE /api/v1/demo/session`, `POST /api/v1/demo/session/reset` (only when backend demo is enabled).
+- **Demo:** isolated, short-lived synthetic session with a PostgreSQL transaction-local context, SHA-256 token hash storage, per-IP/daily/active limits, proxy-aware IP hashing, and a bounded cleanup CLI. The frontend stores the opaque token only in `sessionStorage`, shows a permanent synthetic-data banner, and supports entry, restore, reset, and exit. It never uses Supabase authentication in demo mode. `DEMO_ENABLED=false` by default; no demo business-data or financial workflow endpoints exist.
 - **Application shell:** exact desktop navigation (Overview, Students, Fee Ledger, Reconciliation, Reminders, Reports, Settings) and four mobile destinations (Overview, Students, Reconcile, More). Settings includes real workspace identity, owner/admin member visibility, and owner-only member add/update/remove.
 - **CI:** frontend lint/typecheck/unit/build and Playwright browser tests, plus backend checks, clean migrations, and tests using the real app role.
 
@@ -71,13 +71,21 @@ uv run uvicorn app.main:app --reload --port 8000
 
 cd ../frontend
 npm ci
-npx playwright install chromium   # browser verification only
+npx playwright install chromium   # browser verification; requires local backend/PostgreSQL
 npm run dev
 ```
 
 Set the public frontend variables from `.env.example`: `VITE_API_BASE_URL`,
-`VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY`. Missing or invalid configuration produces a
-configuration-required screen; it never fabricates a login.
+`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and optionally
+`VITE_DEMO_ENTRY_ENABLED=true` to expose the frontend demo entry. `VITE_API_BASE_URL` is required
+in both modes. Normal sign-in requires Supabase; demo mode does not. Missing API configuration
+blocks both modes; missing Supabase configuration only blocks normal sign-in. The frontend never
+fabricates a login or a demo token.
+
+To try the isolated synthetic demo locally, set backend `DEMO_ENABLED=true` and a strong
+`DEMO_IP_HASH_SECRET`, then set frontend `VITE_DEMO_ENTRY_ENABLED=true`. Supabase configuration is
+not required for demo mode. Both flags remain false in normal defaults; the demo exposes no student,
+fee, payment, reconciliation, receipt, reminder, report, or AI workflow.
 
 Check the foundation:
 
@@ -94,7 +102,10 @@ Run every check (requires PostgreSQL, both database URLs, and Playwright Chromiu
 ./scripts/check.sh
 ```
 
-Browser evidence is in [`docs/evidence/phase3/`](docs/evidence/phase3/README.md).
+Browser evidence is in [`docs/evidence/phase3/`](docs/evidence/phase3/README.md) and
+[`docs/evidence/phase3c/`](docs/evidence/phase3c/README.md). The demo Playwright project uses a real
+local FastAPI backend and PostgreSQL; normal authenticated browser tests still use a test-only
+Supabase-compatible session and intercepted identity API.
 
 ## Money
 
@@ -124,10 +135,11 @@ The MVP deployment target is Vercel (frontend), Railway (API and worker), and Su
 - A Supabase project using only legacy HS256 signing cannot use this JWKS-only verifier; enable asymmetric signing.
 - Owner-only member add/update/remove is implemented; admin has read-only member visibility. A direct owner-role SQL client could still remove the final owner because the last-owner guard is service-level.
 - Financial/product screens are shells awaiting backend APIs; no totals, students, payments, reconciliation results, or reports are fabricated.
-- Public demo entry is not implemented because no safe backend demo authorization boundary exists. See [ADR 0019](docs/DECISIONS/0019-demo-authorization-boundary.md) for the proposed per-session demo boundary; it is not implemented.
-- Phase 3 browser tests use a test-only Supabase-compatible session and intercepted same-origin API; they do not verify live Supabase issuance or a live backend.
+- Public demo access is disabled by default. The demo session API and frontend mode exist, but `DEMO_ENABLED=false` and `VITE_DEMO_ENTRY_ENABLED=false` are the normal defaults. ADR 0019 remains Proposed pending security review.
+- Demo business-data APIs, reconciliation confirmation, allocations, receipts, reminders, reports, and AI are not implemented. Demo screens explicitly show backend-pending states and no fabricated financial data.
+- Normal authenticated browser tests use a test-only Supabase-compatible session and intercepted same-origin API; they do not verify live Supabase issuance. The demo Playwright project uses the real local backend/PostgreSQL.
 - The production build warns that the main JavaScript chunk exceeds 500 kB; route-level code splitting is a follow-up.
-- No rate limiting or application-level quotas are implemented in this phase.
+- Demo session issuance has database-backed per-IP/daily/active limits. Ordinary authenticated API routes do not yet have application-level rate limiting or quotas.
 
 ## Secrets
 

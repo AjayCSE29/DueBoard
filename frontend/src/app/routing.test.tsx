@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RouterProvider, createMemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,10 +10,13 @@ import { fakeAuth, TEST_USER_ID, TEST_WORKSPACE_ID } from '../test/test-contexts
 import type { AppEnv } from '../lib/env'
 import { createQueryClient } from '../lib/query-client'
 import { ApiProvider } from './api-provider'
+import { ApiError } from '../lib/api-client'
+import { DemoStorageUnavailableError } from '../lib/demo-session'
 import { appRoutes } from './router'
 
 const env: AppEnv = {
   VITE_API_BASE_URL: 'http://api.test',
+  VITE_DEMO_ENTRY_ENABLED: true,
   VITE_SUPABASE_URL: 'https://test.supabase.co',
   VITE_SUPABASE_ANON_KEY: 'test-anon-key',
 }
@@ -108,6 +111,38 @@ function renderAuthenticated(initialEntry: string, role: 'owner' | 'admin' | 'tu
   return { fetchMock, view, router }
 }
 
+function renderWithAuth(initialEntry: string, auth: ReturnType<typeof fakeAuth>) {
+  const router = createMemoryRouter(appRoutes, { initialEntries: [initialEntry] })
+  const queryClient = createQueryClient()
+  return render(
+    <ToastProvider>
+      <QueryClientProvider client={queryClient}>
+        <AuthContext.Provider value={auth}>
+          <ApiProvider env={env}>
+            <RouterProvider router={router} />
+          </ApiProvider>
+        </AuthContext.Provider>
+      </QueryClientProvider>
+    </ToastProvider>,
+  )
+}
+
+function demoAuth(overrides: Parameters<typeof fakeAuth>[0] = {}) {
+  return fakeAuth({
+    mode: 'demo',
+    status: 'demo',
+    session: null,
+    user: null,
+    demo: {
+      expiresAt: '2030-01-01T00:00:00+00:00',
+      seedVersion: 'demo.v1',
+      label: 'Synthetic demo — not real data',
+    },
+    getCredential: () => Promise.resolve({ type: 'demo', token: 'demo-token' }),
+    ...overrides,
+  })
+}
+
 afterEach(() => {
   vi.unstubAllGlobals()
 })
@@ -124,6 +159,7 @@ describe('application routing', () => {
     )
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
     expect(screen.getByText(/Synthetic demo entry/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Try synthetic demo/i })).toBeInTheDocument()
   })
 
   it('shows an authentication loading state', () => {
@@ -215,5 +251,162 @@ describe('application routing', () => {
       return url.endsWith('/members')
     })
     expect(memberCalls).toHaveLength(0)
+  })
+})
+
+describe('synthetic demo shell', () => {
+  it('shows the persistent synthetic banner and no fabricated financial data', async () => {
+    renderWithAuth('/overview', demoAuth())
+
+    const banner = await screen.findByRole('region', { name: 'Synthetic demo session' })
+    expect(within(banner).getByText('Synthetic demo — not real data')).toBeVisible()
+    expect(within(banner).getByRole('button', { name: 'Reset demo' })).toBeVisible()
+    expect(within(banner).getByRole('button', { name: 'Exit demo' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Demo workspace' })).toBeVisible()
+    expect(screen.getByText(/Business-data APIs are not implemented/i)).toBeVisible()
+    expect(screen.queryByText(/\u20B9/)).not.toBeInTheDocument()
+    expect(screen.getAllByText('Synthetic demo workspace').length).toBeGreaterThan(0)
+  })
+
+  it('reuses the feature shell and marks demo data as unavailable', async () => {
+    const user = userEvent.setup()
+    renderWithAuth('/overview', demoAuth())
+
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Primary' })).getByRole('link', {
+        name: 'Students',
+      }),
+    )
+
+    expect(await screen.findByRole('heading', { name: 'Students' })).toBeVisible()
+    expect(screen.getAllByText('Synthetic demo').length).toBeGreaterThan(0)
+    expect(screen.getByText(/demo business-data APIs are not available/i)).toBeVisible()
+    expect(screen.getByText(/Student CRUD endpoints are not implemented/i)).toBeVisible()
+  })
+
+  it('does not expose member administration in demo settings', async () => {
+    renderWithAuth('/settings', demoAuth())
+
+    expect(await screen.findByText('No member or workspace administration')).toBeVisible()
+    expect(screen.queryByText('Members')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Add an existing user' })).not.toBeInTheDocument()
+  })
+
+  it('invokes reset and exit without using normal auth methods', async () => {
+    const user = userEvent.setup()
+    const resetDemo = vi.fn(() => Promise.resolve())
+    const exitDemo = vi.fn(() => Promise.resolve({ confirmed: true }))
+    renderWithAuth('/overview', demoAuth({ resetDemo, exitDemo }))
+
+    const banner = await screen.findByRole('region', { name: 'Synthetic demo session' })
+    await user.click(within(banner).getByRole('button', { name: 'Reset demo' }))
+    await waitFor(() => expect(resetDemo).toHaveBeenCalledOnce())
+
+    await user.click(within(banner).getByRole('button', { name: 'Exit demo' }))
+    await waitFor(() => expect(exitDemo).toHaveBeenCalledOnce())
+  })
+})
+
+describe('demo entry errors', () => {
+  it.each([
+    [503, /not available right now/i],
+    [429, /too many demo sessions/i],
+  ])('renders a safe message for HTTP %i', async (status, expected) => {
+    const user = userEvent.setup()
+    const enterDemo = vi.fn(() =>
+      Promise.reject(new ApiError(status, 'demo_error', 'Internal demo error')),
+    )
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/sign-in'] })
+    render(
+      <AuthContext.Provider
+        value={fakeAuth({
+          mode: 'normal',
+          status: 'unauthenticated',
+          session: null,
+          user: null,
+          demoEntryEnabled: true,
+          enterDemo,
+        })}
+      >
+        <RouterProvider router={router} />
+      </AuthContext.Provider>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Try synthetic demo/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(expected)
+    expect(screen.queryByText('Internal demo error')).not.toBeInTheDocument()
+  })
+
+  it('shows retryable verification-unavailable state without issuing a new demo', async () => {
+    const user = userEvent.setup()
+    const retryDemoRestore = vi.fn(() => Promise.resolve())
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/sign-in'] })
+    render(
+      <AuthContext.Provider
+        value={fakeAuth({
+          mode: 'demo_unavailable',
+          status: 'demo_unavailable',
+          session: null,
+          user: null,
+          demoEntryEnabled: true,
+          normalAuthConfigured: false,
+          demoNotice:
+            'We could not verify your stored demo session. The session may still be valid; retry verification when the backend is available.',
+          retryDemoRestore,
+        })}
+      >
+        <RouterProvider router={router} />
+      </AuthContext.Provider>,
+    )
+
+    expect(await screen.findByText('Demo session verification unavailable')).toBeVisible()
+    expect(screen.getByText(/could not verify your stored demo session/i)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Try synthetic demo/i })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Retry verification' }))
+    expect(retryDemoRestore).toHaveBeenCalledOnce()
+  })
+
+  it('shows an actionable message when browser storage is unavailable', async () => {
+    const user = userEvent.setup()
+    const enterDemo = vi.fn(() => Promise.reject(new DemoStorageUnavailableError()))
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/sign-in'] })
+    render(
+      <AuthContext.Provider
+        value={fakeAuth({
+          status: 'unauthenticated',
+          session: null,
+          user: null,
+          demoEntryEnabled: true,
+          enterDemo,
+        })}
+      >
+        <RouterProvider router={router} />
+      </AuthContext.Provider>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Try synthetic demo/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/session storage is unavailable/i)
+  })
+
+  it('shows an honest disabled state when the frontend entry hint is off', async () => {
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/sign-in'] })
+    render(
+      <AuthContext.Provider
+        value={fakeAuth({
+          status: 'unauthenticated',
+          session: null,
+          user: null,
+          demoEntryEnabled: false,
+        })}
+      >
+        <RouterProvider router={router} />
+      </AuthContext.Provider>,
+    )
+
+    expect(await screen.findByText(/Synthetic demo entry is disabled/i)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Try synthetic demo/i })).not.toBeInTheDocument()
   })
 })

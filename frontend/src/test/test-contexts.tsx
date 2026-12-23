@@ -30,12 +30,23 @@ export function fakeAuth(overrides: Partial<AuthContextValue> = {}): AuthContext
   } as unknown as User
   const session = { user, access_token: 'test-token' } as unknown as Session
   return {
+    mode: 'normal',
     status: 'authenticated',
     session,
     user,
+    demo: null,
+    demoEntryEnabled: true,
+    normalAuthConfigured: true,
+    demoNotice: null,
     signIn: () => Promise.resolve(),
     signOut: () => Promise.resolve(),
-    getAccessToken: () => Promise.resolve('test-token'),
+    enterDemo: () => Promise.resolve(),
+    exitDemo: () => Promise.resolve({ confirmed: true }),
+    resetDemo: () => Promise.resolve(),
+    retryDemoRestore: () => Promise.resolve(),
+    handleUnauthorized: () => undefined,
+    dismissDemoNotice: () => undefined,
+    getCredential: () => Promise.resolve({ type: 'bearer', token: 'test-token' }),
     ...overrides,
   }
 }

@@ -1,7 +1,7 @@
 # DueBoard — Development Environment
 
 **Version:** 0.4 (Phase 3)
-**Status:** The authenticated React shell, design system, routes, sign-in, workspace selection/creation, role-aware settings/member management, and Playwright browser tests are implemented. Financial APIs and safe public demo authorization are not present yet.
+**Status:** The authenticated React shell, design system, routes, sign-in, workspace selection/creation, role-aware settings/member management, isolated demo session mode, and Playwright browser tests are implemented. The demo is disabled by default and demo business-data APIs and financial workflows are not present yet.
 
 ## 1. Verified workstation baseline
 
@@ -67,9 +67,12 @@ npx playwright install chromium   # only needed for browser tests
 npm run dev
 ```
 
-Public frontend configuration is required: `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and
-`VITE_SUPABASE_ANON_KEY`. Missing configuration shows a configuration-required screen; no fake
-login is possible. Supabase must be configured with asymmetric signing for the backend verifier.
+Public frontend configuration: `VITE_API_BASE_URL` is required in both modes. Normal sign-in also
+requires `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Demo mode requires no Supabase settings
+when `VITE_DEMO_ENTRY_ENABLED=true`; that flag is only a visibility hint and the backend
+`DEMO_ENABLED` remains authoritative. Missing API configuration blocks both modes; missing
+Supabase configuration blocks only normal sign-in. No fake login or fake demo session is possible.
+Supabase must be configured with asymmetric signing for the backend verifier.
 
 ### Endpoints
 
@@ -153,7 +156,7 @@ Identity is verified with ES256/RS256 Supabase access tokens. The service-role k
 request authorization. No live Supabase project is configured in the current workspace, so local
 and CI authentication tests use generated keys and mocked JWKS responses.
 
-`.env` is ignored. `VITE_*` values are public by definition; never put a service-role or AI key there. The frontend reads only `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, and `VITE_SUPABASE_ANON_KEY`; template placeholder values are rejected as missing configuration.
+`.env` is ignored. `VITE_*` values are public by definition; never put a service-role, database, cleanup, HMAC, or AI key there. The frontend reads only `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and `VITE_DEMO_ENTRY_ENABLED`; template placeholder values are rejected as missing configuration. Demo mode works without Supabase when the demo flag is true.
 
 ## 6. Commands
 
@@ -207,6 +210,8 @@ The script requires:
 
 It runs a frozen backend install, Alembic upgrade + drift check, Ruff, strict mypy, pytest (including owner-only membership, RLS, and API integration tests as `dueboard_app`), then a clean frontend install, lint/type/tests/build, and Playwright browser tests. Playwright Chromium must be installed. It fails immediately and does not silently skip database checks. It applies migrations to the configured development database.
 
+Playwright starts three local servers: a real FastAPI backend (`DEMO_ENABLED=true` for the test run), a normal authenticated Vite server with fake Supabase configuration, and a demo-only Vite server with no Supabase configuration. The backend runs migrations and uses the configured PostgreSQL URLs. The normal browser suite still intercepts its identity API; the demo suite uses the real session API and PostgreSQL.
+
 ## 7. Money formatting boundary
 
 Authoritative money is integer paise. The frontend utility `frontend/src/lib/money.ts` accepts only non-negative safe-integer paise and rejects floats, negatives, non-finite values, and out-of-range values. It formats display values with BigInt integer division and `Intl.NumberFormat('en-IN')`, so no authoritative arithmetic uses floating-point rupees. The utility is tested in `money.test.ts`.
@@ -218,7 +223,7 @@ Authoritative money is integer paise. The frontend utility `frontend/src/lib/mon
 - **Frontend:** Node 24, `npm ci`, Prettier check, ESLint, TypeScript, Vitest, production build, Playwright Chromium install, and browser tests.
 - **Backend:** Python 3.13, frozen uv sync, PostgreSQL 16 service, local role bootstrap, Ruff format/lint, strict mypy, Alembic upgrade + drift check, pytest with RLS/API integration tests as `dueboard_app`.
 
-CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. Phase 1, Phase 2, the owner-only membership authorization fix, and Phase 3 push/PR runs passed. Phase 3 CI installs Playwright Chromium and runs the browser suite; backend CI remains green through `0003`.
+CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. The frontend CI job provisions PostgreSQL, installs the backend, creates local roles, and lets Playwright start the real demo API before running both normal and demo browser projects.
 
 ## 9. Troubleshooting
 
@@ -237,7 +242,7 @@ CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase
 | Missing demo role during migration | Recreate the local database so `01-roles.sh` runs, or provision the NOLOGIN/executor roles and migrator memberships with an administrative role |
 | Frontend cannot load | Node 20+ required; use `npm ci` rather than `npm install` for reproducibility |
 | Browser tests cannot launch | Run `npx playwright install chromium` in `frontend/` |
-| Config screen appears | Set `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` and restart Vite |
+| Config screen appears | Set `VITE_API_BASE_URL`; also set Supabase values for normal sign-in or `VITE_DEMO_ENTRY_ENABLED=true` for demo-only mode, then restart Vite |
 | Demo entry unavailable | Intended: `DEMO_ENABLED=false` by default and the frontend has no demo mode |
 
 ## 10. Demo seed/reset
