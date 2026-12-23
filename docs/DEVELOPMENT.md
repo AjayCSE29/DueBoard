@@ -172,7 +172,7 @@ Authoritative money is integer paise. The frontend utility `frontend/src/lib/mon
 - **Frontend:** Node 24, `npm ci`, Prettier check, ESLint, TypeScript, Vitest, production build.
 - **Backend:** Python 3.13, frozen uv sync, PostgreSQL 16 service, local role bootstrap, Ruff format/lint, strict mypy, Alembic upgrade, pytest.
 
-CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers.
+CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. A push run and a pull-request run both passed on 23 December 2026.
 
 ## 9. Troubleshooting
 

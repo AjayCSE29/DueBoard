@@ -9,7 +9,7 @@
 | Phase | Name | Status | Depends on |
 |---|---|---|---|
 | 0 | Re-scaffold the project plan | **Complete** (documentation) | — |
-| 1 | Engineering foundation | In progress — local checks pass; CI pending | Phase 0 |
+| 1 | Engineering foundation | **Complete** | Phase 0 |
 | 2 | Database and identity | Not started | Phase 1 |
 | 3 | Frontend | Not started | Phase 1, Phase 2 API |
 | 4 | Core financial operations | Not started | Phase 2, Phase 3 shell |
@@ -57,7 +57,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 ## Phase 1 — Engineering foundation
 
-**Status:** Implementation complete; local verification passed; CI run pending.
+**Status:** Complete.
 **Goal:** A reproducible skeleton that builds, lints, type-checks, tests, and runs with no fake feature logic.
 
 ### Work
@@ -90,7 +90,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 - PostgreSQL 16.16 started with the committed roles/init configuration; app and migrator roles connected; app role is `NOBYPASSRLS`.
 - Alembic `0001_baseline` upgrade, downgrade to base, and re-upgrade succeeded.
 - `/health/live` passed without a database; `/health/ready` returned 200 with PostgreSQL and 503 when configured to an unreachable database, with no credential leakage.
-- CI workflow is committed; the remote CI result is pending and is required before this phase is marked Complete.
+- CI passed on the `phase-1/engineering-foundation` branch and pull request: [run 51291841368](https://github.com/AjayCSE29/DueBoard/actions/runs/51291841368). The workflow was subsequently updated to current action majors; the final branch run must remain green before merge.
 
 ## Phase 2 — Database and identity
 

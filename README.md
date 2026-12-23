@@ -9,7 +9,7 @@ DueBoard is a fee-operations and payment-reconciliation workspace for independen
 DueBoard records obligations, imports bank/UPI statement CSVs, proposes evidence-backed matches, and asks a human to confirm every payment. It does **not** process payments, hold funds, collect banking credentials, or treat an AI suggestion as financial truth.
 
 > **Project status: Phase 1 — engineering foundation.**
-> The frontend shell, API foundation, health endpoints, PostgreSQL development environment, Alembic baseline, and CI configuration exist and are verified. No business domain, authentication, or financial workflows are implemented yet. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for phase gates and evidence.
+> The frontend shell, API foundation, health endpoints, PostgreSQL development environment, Alembic baseline, and CI configuration exist and are verified locally and in GitHub Actions. No business domain, authentication, or financial workflows are implemented yet. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for phase gates and evidence.
 
 ## Product thesis
 
