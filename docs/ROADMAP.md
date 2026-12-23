@@ -1,6 +1,6 @@
 # DueBoard — Roadmap
 
-**Version:** 0.6
+**Version:** 0.7
 **Last updated:** 23 December 2026
 **Rule:** Status changes only after the acceptance criteria are met by working code and observed checks. A feature is not “done” because it is planned or scaffolded.
 
@@ -12,7 +12,7 @@
 | 1 | Engineering foundation | **Complete** | Phase 0 |
 | 2 | Database and identity | **Complete** — live Supabase verification still unverified | Phase 1 |
 | 3 | Frontend | In progress — shell/auth/routes/workspace flows verified; demo blocked; financial APIs pending | Phase 1, Phase 2 API |
-| 4 | Core financial operations | In progress — student management API/frontend, fee-structure API, and obligation period design record; obligations/payments pending | Phase 2, Phase 3 shell |
+| 4 | Core financial operations | In progress — student management API/frontend, fee-structure API, and fee-obligation materialization implemented; payments/lifecycle/backfill pending | Phase 2, Phase 3 shell |
 | 5 | Reconciliation | Not started | Phase 4 |
 | 6 | AI | Not started | Phase 5, provider credentials |
 | 7 | Notifications and reports | Not started | Phase 4, Phase 5 |
@@ -198,7 +198,7 @@ A Phase 3 authorization/access implementation must not be described as a complet
 
 ## Phase 4 — Core financial operations
 
-**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API; Phase 4B integrates the Students screen with the real API; Phase 4C implements the workspace-scoped recurring fee-structure management API. Phase 4D records the proposed fee-obligation period semantics and materialization contract in ADR 0020 (Proposed); it is design-only and does not implement materialization. Obligation materialization, payments, totals, reports and the remaining frontend financial workflows remain pending. The phase is not complete.
+**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API; Phase 4B integrates the Students screen with the real API; Phase 4C implements the workspace-scoped recurring fee-structure management API. Phase 4D records the approved fee-obligation period semantics and materialization contract in ADR 0020. Phase 4E implements user-triggered materialization of the current and next complete calendar periods, with an overlap safeguard and audit-derived reactivation boundary. Historical backfill, obligation lifecycle actions, payments, totals, reports and the remaining frontend financial workflows remain pending. The phase is not complete.
 
 **Goal:** Students, fees, obligations, payments, balances, and audit — correct and tested.
 
@@ -207,8 +207,8 @@ A Phase 3 authorization/access implementation must not be described as a complet
 - **Phase 4A implemented:** Student list/search/status filters, bounded pagination, get, create, partial update, archive, restore, capability authorization, RLS-backed access, and same-transaction audit events.
 - **Phase 4B implemented:** Functional Students page with search/status/pagination, create/edit dialogs, profile details, archive confirmation/restore, role-aware controls, demo-mode isolation, and real API-backed React Query flows.
 - **Phase 4C implemented:** Recurring fee-structure list/get/create/partial-update/activate/deactivate API with integer-paise validation, same-workspace student checks, capability authorization, RLS-backed access, row locking for updates/transitions, and same-transaction audit events. Obligation materialization is not implemented.
-- **Phase 4D design only:** Proposed fee-obligation period semantics and materialization contract recorded in [ADR 0020](DECISIONS/0020-fee-obligation-period-semantics.md). No application code, schema, migration, endpoint, worker, or frontend change was made. Business recurrence decisions remain pending product-owner approval.
-- Fee obligation materialization (pending).
+- **Phase 4D design:** Fee-obligation period semantics and materialization contract recorded in [ADR 0020](DECISIONS/0020-fee-obligation-period-semantics.md), now accepted.
+- **Phase 4E implemented:** User-triggered `POST /api/v1/workspaces/{workspace_id}/fee-structures/{fee_structure_id}/materialize` generates the current and next complete calendar periods for monthly/quarterly structures using the authorized workspace timezone. It acquires a parent fee-structure row lock, skips inactive/custom structures, applies an audit-derived reactivation boundary, reports exact-existing and non-identical overlapping periods without modifying them, copies the current amount into new obligations, uses database-enforced idempotency, and writes one same-transaction audit event per inserted obligation. No historical backfill, worker, scheduler, lifecycle mutation, payment, or frontend work is included.
 - Obligation listing/filtering, waiver/cancel with audit.
 - Manual payment recording path with `origin = manual`, producing the same allocation/audit/outbox semantics as a confirmed statement match and never labelled as bank-verified.
 - Derived outstanding/paid/overdue calculations and reporting queries.
@@ -217,13 +217,13 @@ A Phase 3 authorization/access implementation must not be described as a complet
 
 ### Acceptance criteria
 
-1. Boundary tests for 0, 1 paise, exact balance, partial, over-allocation, negative, and large values pass.
-2. Obligation status is derived from posted allocations; no client can set it directly.
-3. Every financial mutation appends an audit event in the same transaction.
-4. Waiver/cancel/reversal append history; nothing is silently rewritten.
-5. Cross-workspace access is denied with tests. **Met for Phase 4A student routes and Phase 4C fee-structure routes.**
+1. Boundary tests for 0, 1 paise, exact balance, partial, over-allocation, negative, and large values pass. **Met for Phase 4C fee-structure amount validation and Phase 4E materialization amount snapshots; allocation boundaries remain pending.**
+2. Obligation status is derived from posted allocations; no client can set it directly. **Met: Phase 4E writes only lifecycle `active`; settlement remains in `fee_obligation_balances`.**
+3. Every financial mutation appends an audit event in the same transaction. **Met for Phase 4E materialization inserts.**
+4. Waiver/cancel/reversal append history; nothing is silently rewritten. **Not met; lifecycle mutation endpoints remain pending. Phase 4E never rewrites or revives existing obligations.**
+5. Cross-workspace access is denied with tests. **Met for Phase 4A student routes, Phase 4C fee-structure routes, and Phase 4E materialization.**
 6. UI totals match server-derived values on seeded data. **Not met; no financial totals UI exists yet. Student management is integrated but exposes no totals.**
-7. No floats appear in storage, schemas, or authoritative arithmetic. **Met for the Phase 4C fee-structure API: `amount_paise` is strictly validated as a positive BIGINT integer and rejects floats/booleans; no arithmetic is performed.**
+7. No floats appear in storage, schemas, or authoritative arithmetic. **Met for Phase 4C fee-structure validation and Phase 4E materialization, which copies integer paise without arithmetic.**
 
 ### Phase 4A evidence
 
@@ -261,10 +261,20 @@ A Phase 3 authorization/access implementation must not be described as a complet
 
 ### Phase 4D design evidence
 
-- [ADR 0020 — Fee Obligation Period Semantics and Materialization Contract](DECISIONS/0020-fee-obligation-period-semantics.md) is **Proposed**.
+- [ADR 0020 — Fee Obligation Period Semantics and Materialization Contract](DECISIONS/0020-fee-obligation-period-semantics.md) is **Accepted**.
 - The ADR compares calendar-aligned and rolling monthly/quarterly periods, start/end and partial-period treatment, due-date interpretation, custom cadence, forward-only edits, activation/deactivation, horizon/backfill, idempotency, audit, and RLS implications.
-- Recommended default policy: calendar months/quarters; inclusive boundaries; skip partial periods without proration; due day in the first month of the period; custom excluded; current-plus-next automatic horizon; explicit bounded backfill; database-enforced idempotency.
-- No period-generation algorithm, obligation service, API, schema, migration, worker, or frontend change was implemented. Obligation materialization remains pending product-owner approval and a later implementation milestone.
+- Approved policy: calendar months/quarters; inclusive boundaries; skip partial periods without proration; due day in the first month of the period; custom excluded; current-plus-next automatic horizon; explicit bounded backfill deferred; database-enforced idempotency; overlap safeguard; audit-derived reactivation boundary.
+- Phase 4D was design-only. Phase 4E implements the approved automatic path; historical backfill, obligation lifecycle actions, payments, workers, and frontend remain later milestones.
+
+### Phase 4E evidence
+
+- `POST /api/v1/workspaces/{workspace_id}/fee-structures/{fee_structure_id}/materialize` requires `MANAGE_FEES`, rejects unauthenticated/demo-token requests, returns 403 for viewers, and returns non-enumerating 404s for foreign workspaces/structures.
+- The pure `calendar-v1` calculator derives the current and next complete calendar months/quarters, inclusive boundaries, full-period containment, monthly/quarterly due dates, custom skipping, and no proration.
+- The service locks the fee-structure row, re-checks active state, uses the latest `fee_structure.activated` audit timestamp converted to the workspace timezone, copies the current amount, handles exact-existing and non-identical overlapping periods without modification, and relies on the structured partial unique index plus `INSERT ... ON CONFLICT DO NOTHING`.
+- One `fee_obligation.materialized` audit event is appended per inserted obligation in the same transaction, with safe period/amount metadata and no student PII. Existing, overlapping, inactive, custom, and no-op runs append no audit for skipped periods.
+- Tests: 32 pure period-calculation cases and 26 PostgreSQL integration/API/RLS/concurrency cases.
+- No migration was required; the existing `fee_obligations` schema, constraints, composite foreign keys, and RLS policies are used unchanged.
+- Historical backfill, obligation listing/lifecycle actions, payments, allocations, reconciliation, reports, workers/schedulers, and Fee Ledger frontend work remain pending.
 
 ## Phase 5 — Reconciliation
 

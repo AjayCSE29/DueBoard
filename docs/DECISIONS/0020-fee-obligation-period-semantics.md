@@ -1,16 +1,18 @@
 # ADR 0020 — Fee Obligation Period Semantics and Materialization Contract
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-23
+- **Approved:** 2026-12-23
+- **Implemented by:** Phase 4E (fee-obligation materialization)
 - **Related:** ADR 0003 (integer paise), ADR 0007 (idempotent financial mutation), ADR 0013 (lifecycle vs derived settlement), ADR 0014 (RLS), ADR 0016 (composite workspace foreign keys), Phase 4C (fee-structure management API)
 - **Decision owners:** Product owner + engineering
-- **Scope:** Design only. This ADR does not implement obligation generation, add endpoints, change schemas, or alter fee-structure behavior.
+- **Scope:** Approved billing policy and materialization contract. Phase 4E implements automatic current-plus-next materialization, the overlap safeguard, and the reactivation boundary. Historical backfill, obligation lifecycle mutations, payments, and frontend work remain out of scope.
 
 ## 1. Summary
 
 DueBoard has a recurring fee-structure template (`fee_structures`) and an individual obligation table (`fee_obligations`), but the product specifications do not yet define how calendar periods are derived from a structure's cadence, `start_date`, `end_date`, `due_day`, and active state.
 
-This ADR proposes a deterministic, calendar-aligned default policy and an idempotent materialization contract. The proposal is deliberately marked **Proposed**. The product owner must approve the business choices in section 5 before implementation. Until then, obligation materialization remains unimplemented.
+This ADR records the approved deterministic, calendar-aligned billing policy and idempotent materialization contract. The product owner approved the recommended defaults in section 5. Phase 4E implements this contract without adding a schema migration.
 
 ## 2. Context and problem statement
 
@@ -41,7 +43,7 @@ Without an explicit contract, implementers could reasonably disagree on:
 - whether a rerun, concurrent worker, or reactivation creates duplicates;
 - what happens to already-generated obligations when a structure changes.
 
-Those disagreements would produce different financial histories from the same inputs. This ADR resolves them as a proposed contract, not as approved behavior.
+Those disagreements would produce different financial histories from the same inputs. This ADR resolves them as an approved contract.
 
 ## 3. Existing schema and constraints
 
@@ -57,7 +59,7 @@ Those disagreements would produce different financial histories from the same in
 - `CHECK (end_date IS NULL OR end_date >= start_date)`.
 - Index `(workspace_id, student_id, is_active)`.
 
-Phase 4C implements template management only. It does not generate obligations, and its update path deliberately never rewrites obligations.
+Phase 4C implements template management only. It does not generate obligations, and its update path deliberately never rewrites obligations. Phase 4E uses the same schema unchanged to materialize eligible obligations.
 
 ### 3.2 Fee obligation
 
@@ -113,31 +115,61 @@ These are not open for reinterpretation in this ADR:
 6. **Existing obligations are financial history.** Phase 4C edits and activation/deactivation never rewrite or delete materialized obligations.
 7. **Every important financial mutation is audited atomically.** Audit failure rolls back the mutation.
 8. **No AI or autonomous agent may mutate financial state.** Materialization is deterministic domain logic.
-9. **`due_day` remains 1–28.** No schema change is proposed unless a future approved requirement demands end-of-month due dates with explicit clamping rules.
+9. **`due_day` remains 1–28.** No schema change is made unless a future approved requirement demands end-of-month due dates with explicit clamping rules.
 10. **No proration is approved.** Introducing proration requires an explicit financial decision and rounding tests.
 
-## 5. Unresolved product decisions requiring approval
+## 5. Approved product decisions
 
-| # | Decision | Why it cannot be silently assumed | Recommended default in this ADR |
-|---|---|---|---|
-| P1 | Calendar-aligned versus rolling periods | Different start dates produce different period boundaries and due dates | Calendar-aligned months/quarters |
-| P2 | Partial first/last period treatment | Skipping, full charge, and proration have materially different financial outcomes | Skip partial periods; no proration |
-| P3 | Quarterly due month | A quarter contains three months; `due_day` alone does not choose one | Due in the first month of the quarter |
-| P4 | Materialization horizon | "Current and upcoming" has no numeric bound | Current calendar period plus the next |
-| P5 | Backfill policy | Historical generation can surprise users and create large writes | Explicit bounded request only |
-| P6 | Reactivation gap behavior | The schema has no activation history or watermark | Do not auto-backfill inactive gaps |
-| P7 | Custom-cadence manual obligations | Custom recurrence is explicitly managed but its UX is undefined | Exclude from automatic generation; manual workflow later |
-| P8 | Correction of a wrong generated amount | Existing obligations are immutable by default | New audited correction workflow later; no silent update |
-| P9 | Timezone used for "today" | Dates are calendar dates, but "current" depends on a timezone | Workspace timezone for `as_of_date` |
-| P10 | Whether to add a materialization-run table | Audit rows and idempotency may be enough | Defer; use existing constraints first |
+The product owner approved the following policy for Phase 4E. These decisions are authoritative; superseding any of them requires a new ADR or an explicit amendment to this one.
 
-The recommended defaults form a coherent baseline, but none of P1–P10 is approved by this ADR.
+| # | Decision | Approved policy |
+|---|---|---|
+| P1 | Period alignment | Calendar months and calendar quarters |
+| P2 | Partial first/last periods | Skip partial periods; no proration or full-charge clipping |
+| P3 | Quarterly due month | `due_day` in the first month of the quarter |
+| P4 | Materialization horizon | Calendar period containing the workspace-local current date plus the immediately following period |
+| P5 | Historical backfill | Not implemented in Phase 4E; remains an explicit future bounded workflow |
+| P6 | Reactivation gaps | Do not auto-backfill; use the latest activation audit event as the local reactivation boundary |
+| P7 | Custom cadence | Never automatic; return `skipped_custom` |
+| P8 | Corrections | Existing obligations are immutable; no correction workflow in Phase 4E |
+| P9 | "Today" timezone | Workspace `timezone`; invalid timezones fail safely |
+| P10 | Materialization-run table | Not added; existing constraints, audit, and row locking are sufficient for Phase 4E |
+
+### 5.1 Approved overlap safeguard
+
+The database partial unique index prevents exact duplicate structured periods, but it cannot prevent different period boundaries from overlapping after a cadence edit.
+
+For materialization, for the same `fee_structure_id`:
+
+- An exact existing period is reported as `existing`; it is not inserted or updated.
+- A non-identical overlapping period is reported as `overlap_existing`; it is not inserted.
+- The rule applies regardless of the existing obligation's lifecycle (`active`, `waived`, `cancelled`).
+- The existing obligation is never modified, split, prorated, or rewritten.
+- The conflicting existing period is included in the materialization result so a future UI can explain it.
+- Different fee structures for the same student may overlap intentionally; overlap detection is scoped to the same `fee_structure_id`.
+
+Every future operation that creates structured obligations for a fee structure must acquire the same parent fee-structure row lock before checking overlaps and inserting. This serializes materialization against edits, activation changes, and other materialization requests.
+
+### 5.2 Approved reactivation boundary
+
+No activation-history table or timestamp column is added in Phase 4E. The existing append-only audit history supplies the boundary:
+
+- While the structure is active, find the latest `fee_structure.activated` audit event for that workspace and structure.
+- Convert the event's `created_at` timestamp into the workspace timezone.
+- The resulting local calendar date is the reactivation boundary.
+- Automatic generation considers only complete periods whose `period_start` is on or after that boundary.
+- If no activation event exists, the original `start_date` remains the eligibility boundary.
+- An inactive structure generates nothing.
+
+Example: a monthly structure reactivated on 20 February 2026 skips February because its period started before the boundary. March is the next complete eligible period. January and February are not backfilled.
+
+Existing obligations remain payable after deactivation unless a separate authorized lifecycle operation changes them.
 
 ## 6. Recurrence alternatives and trade-offs
 
 ### A. Monthly cadence
 
-**A1 — Calendar months (recommended, subject to approval).**
+**A1 — Calendar months (approved).**
 
 Periods are the calendar month boundaries:
 
@@ -196,11 +228,11 @@ Disadvantages:
 
 Store a separate billing anchor day and generate a rolling cycle while still exposing calendar-month reports. This requires a schema change and a second source of truth for the billing cycle. It is not justified for the MVP.
 
-**Recommendation:** A1 (calendar months), with P2 resolved separately.
+**Approved decision:** A1 (calendar months), with P2 resolved separately.
 
 ### B. Quarterly cadence
 
-**B1 — Calendar quarters (recommended, subject to approval).**
+**B1 — Calendar quarters (approved).**
 
 ```text
 Q1: 2026-01-01 → 2026-03-31
@@ -218,7 +250,7 @@ Advantages:
 
 Disadvantages:
 
-- A structure starting mid-quarter loses a partial first quarter under the recommended skip policy, or requires a separate manual obligation.
+- A structure starting mid-quarter loses a partial first quarter under the approved skip policy, or requires a separate manual obligation.
 - The due month is still a product choice.
 
 **B2 — Rolling three-month periods anchored to `start_date`.**
@@ -242,11 +274,11 @@ Disadvantages:
 - Quarterly reports and reconciliation do not align with calendar quarters.
 - Due-date interpretation becomes harder when the due day falls outside the rolling period or before `start_date`.
 
-**Recommendation:** B1 (calendar quarters).
+**Approved decision:** B1 (calendar quarters).
 
 ### C. Start and end dates, partial periods, and boundaries
 
-**C1 — Inclusive boundaries and skip partial periods (recommended, subject to approval).**
+**C1 — Inclusive boundaries and skip partial periods (approved).**
 
 - `period_start` and `period_end` are inclusive.
 - A period is generated only if `period_start >= start_date` and (`end_date IS NULL` or `period_end <= end_date`).
@@ -289,11 +321,11 @@ Disadvantages:
   - Requires a versioned proration policy, boundary tests, and probably an audit field recording the policy version.
   - Not approved by the current product specification.
 
-**Recommendation:** C1 (skip partial periods, no proration) for the first implementation. C2 and C3 remain explicitly available alternatives but require product-owner approval and, for C3, a separate financial ADR.
+**Approved decision:** C1 (skip partial periods, no proration). C2 and C3 are not approved and would require a new financial decision, and C3 a separate ADR.
 
 ### D. Due dates
 
-**D1 — Due day inside the period's first calendar month (recommended).**
+**D1 — Due day inside the period's first calendar month (approved).**
 
 - Monthly: `due_date = date(period_start.year, period_start.month, due_day)`.
 - Quarterly: `due_date = date(period_start.year, period_start.month, due_day)` where `period_start` is the first day of the quarter, so the due date is in the first month of the quarter.
@@ -324,11 +356,11 @@ Disadvantages:
 - This replaces `due_day` semantics with an offset.
 - Rejected for the MVP because the schema and product language use a day-of-month field.
 
-**Recommendation:** D1 (first month of the period).
+**Approved decision:** D1 (first month of the period).
 
 ### E. Custom cadence
 
-**E1 — Exclude custom structures from automatic generation (recommended).**
+**E1 — Exclude custom structures from automatic generation (approved).**
 
 The materializer returns a structured `skipped_custom` outcome. It creates no obligation. A future explicit obligations workflow may let an authorized human choose `period_start`, `period_end`, and `due_date` for a custom structure.
 
@@ -340,11 +372,11 @@ Rejected. It invents a recurrence the product explicitly says is explicitly mana
 
 Viable later, but it is an explicit obligations workflow, not automatic recurrence. It needs its own UX, authorization, and audit contract.
 
-**Recommendation:** E1. If/when manual obligations are linked to a custom structure, the existing structured partial unique index still prevents duplicate periods, and an explicit audited operation remains required.
+**Approved decision:** E1. If/when manual obligations are linked to a custom structure, the existing structured partial unique index still prevents duplicate periods, and an explicit audited operation remains required.
 
 ### F. Editing fee structures
 
-**F1 — Immutable obligations, forward-only edits (recommended, already consistent with Phase 4C).**
+**F1 — Immutable obligations, forward-only edits (approved; consistent with Phase 4C).**
 
 - Editing `amount_paise`, `cadence`, `due_day`, `start_date`, or `end_date` never updates existing obligations.
 - The next materialization uses the current structure values.
@@ -372,11 +404,11 @@ Rejected by default. It would rewrite financial history and could invalidate exi
 
 Viable long-term if product needs historical structure fidelity. It requires a schema change (`fee_structure_versions` or version columns). Not justified for the MVP because obligations already snapshot the amount and period.
 
-**Recommendation:** F1.
+**Approved decision:** F1.
 
 ### G. Activation and deactivation
 
-**G1 — Lifecycle controls future generation only (recommended).**
+**G1 — Lifecycle controls future generation only (approved).**
 
 - Deactivated before the next period: no new obligations are generated.
 - Deactivated after obligations exist: those obligations remain active/payable unless separately waived or cancelled.
@@ -403,11 +435,11 @@ Rejected. It can create a large, unexpected historical debt and cannot be reliab
 
 Rejected. It silently changes financial state. Cancellation must be explicit and audited.
 
-**Recommendation:** G1.
+**Approved decision:** G1.
 
 ### H. Backfill, horizon, and repeated generation
 
-**H1 — Bounded current-plus-next horizon for automatic runs (recommended).**
+**H1 — Bounded current-plus-next horizon for automatic runs (approved).**
 
 - `as_of_date` is supplied by the caller or derived from the workspace timezone at the service boundary.
 - An automatic run considers the calendar period containing `as_of_date` and the next calendar period.
@@ -418,18 +450,18 @@ Rejected. It silently changes financial state. Cancellation must be explicit and
 
 Rejected for automatic runs. An open-ended structure could generate an unbounded or very large number of obligations, and a reactivation could silently create historical debt.
 
-**H3 — Explicit bounded backfill request.**
+**H3 — Explicit bounded backfill request (future; not implemented in Phase 4E).**
 
 - A separate authorized operation supplies an explicit date window or period list.
 - The window is bounded by a documented maximum (to be set during implementation).
 - Reusing the same request is safe because of the structured unique index.
 - Backfill does not update or revive existing obligations.
 
-**Recommendation:** H1 for automatic runs plus H3 for explicit backfill.
+**Approved decision:** H1 for automatic runs. H3 remains a future, separate, explicit backfill workflow and is not implemented in Phase 4E.
 
-## 7. Recommended coherent default policy (proposed)
+## 7. Approved coherent default policy
 
-If the product owner approves the recommendations in section 6:
+The following policy is approved and authoritative for Phase 4E:
 
 1. Monthly periods are calendar months; quarterly periods are calendar quarters.
 2. Period boundaries are inclusive.
@@ -461,7 +493,7 @@ amount_paise = 450000
 as_of_date = 2026-01-15
 ```
 
-Recommended periods:
+Approved periods:
 
 | Period | Due date | Amount |
 |---|---|---|
@@ -482,7 +514,7 @@ due_day = 5
 as_of_date = 2026-01-15
 ```
 
-Recommended policy:
+Approved policy:
 
 - January `2026-01-01 → 2026-01-31` is partial and is **skipped**.
 - February `2026-02-01 → 2026-02-28` is full and is generated with due date `2026-02-05`.
@@ -502,11 +534,11 @@ due_day = 5
 as_of_date = 2026-03-01
 ```
 
-Recommended policy:
+Approved policy:
 
 - December, January, and February are full periods and eligible.
 - March `2026-03-01 → 2026-03-31` is partial because `period_end > end_date`; it is skipped.
-- The current March run generates no new period under the recommended policy. The last eligible period is February.
+- The current March run generates no new period under the approved policy. The last eligible period is February.
 - If an explicit March partial fee is desired, it must use a separate approved partial/ad-hoc workflow.
 
 If `end_date` were `2026-03-31`, March would be included because the period end equals `end_date`.
@@ -523,7 +555,7 @@ due_day = 10
 as_of_date = 2026-02-15
 ```
 
-Recommended periods:
+Approved periods:
 
 | Period | Due date | Amount |
 |---|---|---|
@@ -546,7 +578,7 @@ due_day = 10
 as_of_date = 2026-02-20
 ```
 
-Recommended policy:
+Approved policy:
 
 - Q1 `2026-01-01 → 2026-03-31` is partial and is skipped.
 - Q2 `2026-04-01 → 2026-06-30` is full and is generated with due date `2026-04-10`.
@@ -564,7 +596,7 @@ due_day = 5
 as_of_date = 2026-02-15
 ```
 
-Recommended policy:
+Approved policy:
 
 - Automatic materialization returns `skipped_custom` and inserts nothing.
 - A future explicit obligations workflow may create an obligation such as `2026-01-15 → 2026-02-14`, due `2026-01-20`, with the structure's amount or an explicitly entered amount.
@@ -599,29 +631,30 @@ An obligation exists for February and is `waived`. Materialization is retried:
 - The waived row is not revived or modified.
 - Reactivating a fee for the period requires a separate explicit lifecycle decision.
 
-## 9. Future implementation contract
+## 9. Implementation contract
 
-This section describes the expected service behavior. It is not implemented in this milestone.
+Phase 4E implements this contract for user-triggered automatic materialization. Historical backfill, worker/scheduler execution, lifecycle mutations, and frontend integration remain out of scope.
 
 ### 9.1 Service boundary
 
-A future `fees` domain service should expose a deterministic materialization operation. It must not live in a router and must not depend on AI.
+The `fees` domain service exposes a deterministic materialization operation. It does not live in a router and does not depend on AI.
 
-Suggested inputs:
+Phase 4E inputs:
 
-- `workspace_id` (server-derived from authorization or worker context, never trusted from a client body);
+- `workspace_id` (server-derived from authorization, never trusted from a client body);
 - `fee_structure_id`;
-- `as_of_date` (calendar date);
-- optional explicit `window_start`/`window_end` for backfill;
-- optional idempotency key for an API-triggered request;
-- actor context: authenticated user with `MANAGE_FEES`, or a system/worker actor with workspace context.
+- `as_of_date`, derived at the service boundary from the authorized workspace timezone;
+- actor context: an authenticated user with `MANAGE_FEES`.
+
+Future extensions may add an explicit bounded backfill window, an idempotency key, or a system/worker actor with workspace context.
 
 The service returns a structured result:
 
-- inserted obligation IDs;
-- skipped reasons (`inactive`, `custom`, `partial_period`, `outside_window`);
-- existing period keys;
-- duplicate/conflict count;
+- inserted obligation IDs and safe period/amount details;
+- skipped reason (`inactive` or `custom`);
+- existing exact period keys;
+- conflicting existing periods for overlaps;
+- summary counts;
 - period calculation policy version.
 
 ### 9.2 Deterministic period calculation
@@ -645,11 +678,11 @@ Properties:
 
 ### 9.3 Transaction and locking
 
-Recommended transaction shape:
+Transaction shape:
 
 1. Open a transaction with transaction-local workspace context and the appropriate actor context.
 2. Select the fee structure **for update** (`SELECT ... FOR UPDATE`) so concurrent edits, activation changes, and materialization serialize on the same template.
-3. Re-check `is_active`, cadence, and student relationship from the locked row.
+3. Re-check `is_active` and cadence from the locked row; composite workspace/student and workspace/structure foreign keys preserve the relationships.
 4. Compute candidate periods from the locked snapshot.
 5. Insert eligible obligations in one bounded batch with conflict handling.
 6. Append audit events for actually inserted rows.
@@ -666,7 +699,7 @@ Use the existing structured partial unique index as the final guard:
 WHERE fee_structure_id IS NOT NULL
 ```
 
-Recommended insertion options:
+Insertion options:
 
 - PostgreSQL `INSERT ... ON CONFLICT DO NOTHING RETURNING id`, or
 - a per-row savepoint catching `IntegrityError` for the specific unique constraint.
@@ -697,7 +730,7 @@ No rupee conversion, float arithmetic, or client-supplied amount is accepted. Co
 
 ### 9.7 Audit
 
-Proposed audit action: `fee_obligation.materialized` with:
+Audit action: `fee_obligation.materialized` with:
 
 - `entity_type = 'fee_obligation'`;
 - `entity_id =` the inserted obligation ID;
@@ -705,7 +738,7 @@ Proposed audit action: `fee_obligation.materialized` with:
 - `metadata` containing the period policy version, trigger (`automatic`/`backfill`), and a materialization request identifier;
 - actor type `user` for an authorized manual backfill, or `system`/`worker` with no user ID for scheduled generation.
 
-Recommended privacy rule: do **not** include student name, phone, email, guardian, or notes. A student UUID may be included only if existing logging/audit policy treats IDs as safe metadata; the safer default is to include `fee_structure_id` and omit student PII entirely.
+Privacy rule: do **not** include student name, phone, email, guardian, or notes. A student UUID may be included only if existing logging/audit policy treats IDs as safe metadata; the safer default is to include `fee_structure_id` and omit student PII entirely.
 
 Audit only rows that were actually inserted. Retries that insert nothing must not create duplicate audit events. Audit failure rolls back the inserts.
 
@@ -715,9 +748,9 @@ Materialization writes only lifecycle `active`. It never writes `paid`, `partial
 
 ### 9.9 No background infrastructure in this milestone
 
-No worker, queue, scheduler, Kafka, Valkey, or new service is introduced here. A future scheduler or worker would require its own deployment/security decision and must use workspace-scoped context and RLS-compatible roles. Manual and future API-triggered materialization must remain functional without a worker.
+No worker, queue, scheduler, Kafka, Valkey, or new service is introduced here. A future scheduler or worker would require its own deployment/security decision and must use workspace-scoped context and RLS-compatible roles. Manual and API-triggered materialization must remain functional without a worker.
 
-## 10. Future test matrix
+## 10. Test matrix
 
 ### 10.1 Pure period-calculation tests
 
@@ -732,7 +765,7 @@ No worker, queue, scheduler, Kafka, Valkey, or new service is introduced here. A
 - `end_date = null`.
 - `end_date = start_date` when both fall inside a full period, and when they do not.
 - No gaps or overlaps in a generated sequence.
-- Partial periods skipped under the recommended policy.
+- Partial periods skipped under the approved policy.
 - Custom cadence returns no periods.
 - Workspace-timezone `as_of_date` behavior around midnight/UTC boundaries.
 
@@ -779,7 +812,7 @@ No worker, queue, scheduler, Kafka, Valkey, or new service is introduced here. A
 
 - **No client authority over financial fields.** Amount, period, due date, and workspace are derived from stored structure data and server context.
 - **RLS and composite foreign keys remain authoritative.** Generation must use the same workspace ID for structure, student, and obligation writes; the database rejects mismatches.
-- **No service-role bypass.** A future endpoint uses the normal request-scoped app role. A future worker must use a dedicated, RLS-compatible role and workspace context; it must not use a superuser or service-role credential to bypass tenant isolation.
+- **No service-role bypass.** The Phase 4E endpoint uses the normal request-scoped app role. A future worker must use a dedicated, RLS-compatible role and workspace context; it must not use a superuser or service-role credential to bypass tenant isolation.
 - **System actor context.** `record_audit_event()` supports a `system`/`worker` actor without `actor_user_id`, but still requires transaction-local workspace context. Audit cannot be written into a different workspace.
 - **Atomic audit.** Inserts and audit events share one transaction. Audit failure rolls back the financial write.
 - **Duplicate prevention is database-enforced.** The partial unique index survives application bugs, retries, and concurrent workers.
@@ -801,7 +834,7 @@ No worker, queue, scheduler, Kafka, Valkey, or new service is introduced here. A
 
 ### Negative
 
-- Mid-period starts and ends produce no automatic partial-period obligation under the recommended default.
+- Mid-period starts and ends produce no automatic partial-period obligation under the approved default.
 - Quarterly due-date placement is an explicit product choice and may surprise users who expect end-of-quarter billing.
 - There is no activation-history or materialization-watermark table; explicit backfill is required to fill inactive gaps.
 - Mixed cadence edits can leave obligations of different period shapes in the same structure history.
@@ -813,13 +846,13 @@ No worker, queue, scheduler, Kafka, Valkey, or new service is introduced here. A
 - Document the approved recurrence policy in-product and in the fee-structure form.
 - Add explicit bounded backfill with preview and audit.
 - Add an audited correction/cancellation workflow in a later milestone.
-- Use the future test matrix and policy version to prevent silent behavior changes.
+- Use the test matrix and policy version to prevent silent behavior changes.
 
 ## 13. Migration and implementation impact
 
-- **This milestone:** no migration, no model change, no API, no frontend, no worker.
-- **Future implementation:** likely no schema change is required for the recommended policy. The existing `fee_obligations` columns, checks, composite foreign keys, and structured partial unique index are sufficient.
-- A future materialization-run/watermark table may be justified for observability or scheduler coordination, but it is not required by this proposal and would need its own migration/design review.
+- **Phase 4E:** no migration or model change. The implementation uses the existing `fee_obligations` columns, constraints, composite foreign keys, and structured partial unique index. It adds a domain service, pure period calculator, and authenticated API endpoint only.
+- **Future extensions:** likely no schema change is required for the approved policy. The existing `fee_obligations` columns, checks, composite foreign keys, and structured partial unique index are sufficient.
+- A future materialization-run/watermark table may be justified for observability or scheduler coordination, but it is not required by this ADR and would need its own migration/design review.
 - Any change to period boundaries, partial-period treatment, due-date interpretation, or proration must bump a period-policy version and add regression tests.
 
 ## 14. Alternatives considered at the policy level
@@ -833,14 +866,11 @@ No worker, queue, scheduler, Kafka, Valkey, or new service is introduced here. A
 - **Retroactively rewriting obligations on structure edit:** rejected; it destroys financial history.
 - **AI-generated schedules:** rejected; recurrence must be deterministic domain logic.
 
-## 15. Follow-ups before implementation
+## 15. Follow-ups
 
-1. Product owner approves or rejects P1–P10 in section 5, especially calendar versus rolling periods, partial-period handling, quarterly due month, and horizon.
-2. Engineering writes the pure period-calculation module and its boundary fixtures for the approved policy.
-3. Engineering implements the materialization service with row locking, conflict handling, same-transaction audit, and the structured unique index as the final guard.
-4. Engineering adds PostgreSQL integration tests for concurrency, retries, inactive/custom structures, existing waived/cancelled periods, and RLS.
-5. Product defines the explicit partial/ad-hoc and custom-obligation workflows.
-6. A later ADR defines any correction, waiver, or cancellation workflow that changes an existing obligation.
-7. If a scheduler/worker is introduced, a separate deployment and security review defines its role, context, and observability.
+1. Product defines the explicit partial/ad-hoc and custom-obligation workflows.
+2. A later ADR defines any correction, waiver, or cancellation workflow that changes an existing obligation.
+3. Historical backfill remains a separate, explicit, bounded workflow.
+4. If a scheduler/worker is introduced, a separate deployment and security review defines its role, context, and observability.
 
-Obligation materialization remains **unimplemented** until these decisions are approved and the implementation milestone is completed and verified.
+Phase 4E implements the approved automatic materialization, overlap safeguard, and reactivation boundary. Historical backfill, lifecycle mutations, payments, and frontend work remain unimplemented.

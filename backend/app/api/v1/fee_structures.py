@@ -3,24 +3,35 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_database
 from app.api.v1.fee_schemas import (
+    FeeObligationMaterializationResponse,
     FeeStructureCreateRequest,
     FeeStructureListResponse,
     FeeStructureListStatus,
     FeeStructureResponse,
     FeeStructureUpdateRequest,
+    MaterializationCandidateResponse,
+    MaterializationExistingPeriodResponse,
+    MaterializationOverlapResponse,
+    MaterializationSkippedReason,
+    MaterializationSummaryResponse,
+    MaterializedObligationResponse,
 )
 from app.auth.dependencies import CurrentUser
 from app.auth.types import AuthenticatedUser
 from app.db.context import user_transaction
 from app.db.database import Database
 from app.domain.enums import Capability
+from app.domain.fees.materialization import (
+    MaterializationResult,
+    materialize_fee_obligations,
+)
 from app.domain.fees.models import FeeStructure
 from app.domain.fees.service import (
     activate_fee_structure,
@@ -190,3 +201,83 @@ def deactivate_fee_structure_endpoint(
     )
     context.session.refresh(structure)
     return _fee_structure_response(structure)
+
+
+def _materialization_response(
+    result: MaterializationResult,
+) -> FeeObligationMaterializationResponse:
+    return FeeObligationMaterializationResponse(
+        policy_version=result.policy_version,
+        workspace_timezone=result.workspace_timezone,
+        operation_id=result.operation_id,
+        skipped_reason=cast(MaterializationSkippedReason | None, result.skipped_reason),
+        inserted_obligations=[
+            MaterializedObligationResponse(
+                id=item.id,
+                fee_structure_id=item.fee_structure_id,
+                student_id=item.student_id,
+                period_start=item.period_start,
+                period_end=item.period_end,
+                due_date=item.due_date,
+                amount_paise=item.amount_paise,
+                lifecycle_status="active",
+            )
+            for item in result.inserted
+        ],
+        existing_periods=[
+            MaterializationExistingPeriodResponse(
+                id=item.id,
+                period_start=item.period_start,
+                period_end=item.period_end,
+                due_date=item.due_date,
+                amount_paise=item.amount_paise,
+                lifecycle_status=item.lifecycle_status,
+            )
+            for item in result.existing
+        ],
+        overlapping_periods=[
+            MaterializationOverlapResponse(
+                candidate=MaterializationCandidateResponse(
+                    period_start=overlap.candidate.period_start,
+                    period_end=overlap.candidate.period_end,
+                    due_date=overlap.candidate.due_date,
+                ),
+                conflicting_obligations=[
+                    MaterializationExistingPeriodResponse(
+                        id=item.id,
+                        period_start=item.period_start,
+                        period_end=item.period_end,
+                        due_date=item.due_date,
+                        amount_paise=item.amount_paise,
+                        lifecycle_status=item.lifecycle_status,
+                    )
+                    for item in overlap.existing
+                ],
+            )
+            for overlap in result.overlaps
+        ],
+        summary=MaterializationSummaryResponse(
+            inserted=len(result.inserted),
+            existing=len(result.existing),
+            overlapping=len(result.overlaps),
+        ),
+    )
+
+
+@router.post(
+    "/{fee_structure_id}/materialize",
+    response_model=FeeObligationMaterializationResponse,
+)
+def materialize_fee_obligations_endpoint(
+    fee_structure_id: uuid.UUID,
+    context: Annotated[FeeStructureRequestContext, Depends(get_fee_structures_write_context)],
+) -> FeeObligationMaterializationResponse:
+    result = materialize_fee_obligations(
+        context.session,
+        workspace_id=context.workspace_id,
+        workspace_timezone=context.access.workspace.timezone,
+        actor=context.user,
+        actor_role=context.role,
+        fee_structure_id=fee_structure_id,
+    )
+    return _materialization_response(result)
