@@ -13,6 +13,9 @@ ADRs capture choices that are costly to reverse. Each record states context, dec
 | [0007](0007-human-confirmation-idempotency.md) | Human confirmation with atomic idempotent mutation | Accepted | 2026-12-23 |
 | [0008](0008-deployment-topology.md) | Vercel + Railway + Supabase deployment topology | Accepted | 2026-12-23 |
 | [0009](0009-statement-dedup.md) | Statement dedupe by file checksum and row fingerprints | Accepted | 2026-12-23 |
+| [0010](0010-python-tooling-strictness.md) | Python 3.13, uv, Ruff, and strict mypy | Accepted | 2026-12-23 |
+| [0011](0011-frontend-foundation.md) | React 19 + Vite foundation with deferred routing and tested money formatting | Accepted | 2026-12-23 |
+| [0012](0012-health-errors-request-id.md) | Health, error envelope, request ID, and CORS contract | Accepted | 2026-12-23 |
 
 ## When to add an ADR
 

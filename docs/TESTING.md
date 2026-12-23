@@ -1,7 +1,7 @@
 # DueBoard — Testing Strategy
 
-**Version:** 0.1 (Phase 0 plan)
-**Status:** Strategy and required test matrix. No application tests exist yet. Evidence is recorded here only after a test suite has actually run.
+**Version:** 0.2 (Phase 1)
+**Status:** Foundation tests are implemented and were executed locally. Domain, financial-invariant, RLS, and end-to-end matrices remain planned for later phases. Evidence is recorded only after a test suite has actually run.
 
 ## 1. Principles
 
@@ -20,7 +20,7 @@
 | Unit | pytest | money arithmetic, normalization, scoring, status transitions, schema validators | Yes |
 | Repository/integration | pytest + PostgreSQL | constraints, transactions, RLS, idempotency, concurrency | Yes |
 | API | pytest + HTTPX/TestClient | auth, error envelope, pagination, capability checks, request validation | Yes |
-| Frontend unit/component | Vitest + Testing Library | formatting, forms, tables, states, accessibility basics | Yes |
+| Frontend unit/component | Vitest (Testing Library added in Phase 3) | formatting, forms, tables, states, accessibility basics | Yes |
 | End-to-end | Playwright | demo journey, import → reconcile → confirm → receipt | After Phase 5/8 |
 | AI evaluation | pytest + recorded fixtures | schema conformance, prompt-injection resistance, refusal on invalid data | Yes (mocked) |
 | Performance | k6 or Locust (Phase 8) | ledger reads, dashboard, import limits | Manual/nightly |
@@ -29,10 +29,12 @@
 
 - **Unit:** no external services.
 - **Integration:** ephemeral PostgreSQL 16 container; two roles (`dueboard_migrator`, `dueboard_app` with `NOBYPASSRLS`); migrations applied from empty.
-- **API:** app with test database; Supabase JWT verification replaced by a test signing key or a test double that exercises the same verifier boundary. Never allow a “skip auth” production code path.
+- **API:** app with test database; readiness uses an injectable checker. Phase 1 tests are offline except for one optional real-`DATABASE_URL` readiness check. Authentication tests and JWT doubles arrive in Phase 2; never allow a “skip auth” production code path.
 - **Frontend:** MSW or a typed mock API for component tests.
 - **E2E:** seeded local stack with synthetic data; demo workspace and a second workspace for isolation tests.
 - **AI:** recorded/mocked provider responses. A separate, explicitly manual evaluation may call the real provider during development, but CI does not.
+
+Phase 1 tests do not require a database for liveness, error, request-ID, CORS, or configuration behavior. The real-database readiness check runs when `DATABASE_URL` is configured and otherwise skips. CI configures PostgreSQL, and `scripts/check.sh` requires a configured migration URL and a reachable database so the normal verification path cannot silently omit it.
 
 ## 4. Financial test matrix
 
@@ -193,11 +195,44 @@ A change is mergeable only when:
 | Area | Status | Evidence |
 |---|---|---|
 | Phase 0 documentation | Complete | Files in `docs/`; no code tests applicable |
-| Backend foundation | Not started | — |
-| Database/RLS tests | Not started | — |
-| Frontend tests | Not started | — |
-| Financial invariants | Not started | — |
-| E2E | Not started | — |
-| AI evaluation | Not started | — |
+| Frontend foundation | Complete locally | Format, ESLint, TypeScript, Vitest (11), production build |
+| Backend foundation | Complete locally | Ruff format/lint, strict mypy (14 files), pytest (17) |
+| PostgreSQL roles | Complete locally | `dueboard_app` and `dueboard_migrator` have `rolbypassrls = false` |
+| Alembic baseline | Complete locally | `0001_baseline` upgrade → downgrade base → upgrade |
+| CI | Complete | Frontend and backend jobs passed: [run 51292173523](https://github.com/AjayCSE29/DueBoard/actions/runs/51292173523) |
+| Database/RLS tests | Deferred to Phase 2 | — |
+| Financial invariants | Deferred to Phases 4–8 | — |
+| E2E | Deferred to Phase 5/8 | — |
+| AI evaluation | Deferred to Phase 6 | — |
 
-Update this table only with observed command output or CI run links.
+### Phase 1 execution (23 December 2026)
+
+Observed locally:
+
+```text
+Frontend
+  npm ci                      passed (227 packages installed)
+  npm run format:check        passed
+  npm run lint                passed
+  npm run type-check          passed
+  npm run test                1 file, 11 tests passed
+  npm run build               passed (Vite 8.4.5)
+
+Backend
+  uv sync --frozen --python 3.13   passed (Python 3.13.18)
+  uv run ruff format --check .     passed
+  uv run ruff check .              passed
+  uv run mypy app                  passed, 14 source files
+  uv run pytest -q                 17 passed, 1 third-party deprecation warning
+  uv run alembic upgrade head      passed, 0001_baseline
+  uv run alembic downgrade base    passed, version table empty
+  uv run alembic upgrade head      passed, 0001_baseline
+```
+
+PostgreSQL 16.16 was started with Podman using the committed image/init configuration. Both migration and application roles connected successfully; the application role is `NOBYPASSRLS`. The readiness endpoint returned `200` against the live database and was tested for `503` when unconfigured or unreachable.
+
+Known test warning: Starlette's `TestClient` emits a deprecation warning about `httpx` versus `httpx2`. It is third-party and does not fail the suite; HTTPX remains the configured client library for Phase 1.
+
+CI: both the push and pull-request runs passed with current action majors (frontend 14s, backend 37s). The PR check is the merge gate.
+
+Update this table and the CI row only with observed command output or CI run links.

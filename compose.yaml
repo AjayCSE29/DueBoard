@@ -1,0 +1,25 @@
+name: dueboard
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dueboard_admin
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-dueboard_dev_admin}
+      POSTGRES_DB: postgres
+      DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:-dueboard_dev_migrator}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:-dueboard_dev_app}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - dueboard_pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dueboard_admin -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  dueboard_pgdata:
