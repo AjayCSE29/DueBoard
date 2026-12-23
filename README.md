@@ -124,7 +124,7 @@ The MVP deployment target is Vercel (frontend), Railway (API and worker), and Su
 - A Supabase project using only legacy HS256 signing cannot use this JWKS-only verifier; enable asymmetric signing.
 - Owner-only member add/update/remove is implemented; admin has read-only member visibility. A direct owner-role SQL client could still remove the final owner because the last-owner guard is service-level.
 - Financial/product screens are shells awaiting backend APIs; no totals, students, payments, reconciliation results, or reports are fabricated.
-- Public demo entry is not implemented because no safe backend demo authorization boundary exists.
+- Public demo entry is not implemented because no safe backend demo authorization boundary exists. See [ADR 0019](docs/DECISIONS/0019-demo-authorization-boundary.md) for the proposed per-session demo boundary; it is not implemented.
 - Phase 3 browser tests use a test-only Supabase-compatible session and intercepted same-origin API; they do not verify live Supabase issuance or a live backend.
 - The production build warns that the main JavaScript chunk exceeds 500 kB; route-level code splitting is a follow-up.
 - No rate limiting or application-level quotas are implemented in this phase.
