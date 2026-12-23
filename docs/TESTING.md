@@ -202,13 +202,13 @@ A change is mergeable only when:
 | PostgreSQL roles | Complete locally | `dueboard_app` non-owner/`NOBYPASSRLS`; migrator non-bypass |
 | Alembic schema | Complete locally | `0002_identity_schema` clean upgrade, downgrade to base, re-upgrade |
 | Schema constraints | Complete | 9 tests covering money, statuses, uniqueness, periods, cross-tenant FKs |
-| RLS isolation | Complete locally | 76 tests as `dueboard_app` across all 16 tables |
+| RLS isolation | Complete locally | 79 tests as `dueboard_app` across all 16 tables |
 | JWT security | Complete (mocked) | 23 tests: ES256/RS256 and negative/rotation/cache cases |
-| Identity API | Complete locally | 10 tests: 401, valid token, membership, isolation, workspace creation |
+| Identity API | Complete locally | 15 tests: auth, isolation, workspace creation, owner-only member mutations, role matrix, last-owner guard |
 | Demo seed | Complete locally | 6 tests: idempotency, reset scope, production refusal, synthetic data |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
-| CI | Complete | Phase 2 push and PR jobs passed: [run 51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688) |
+| CI | Complete | Base Phase 2 [51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688); authorization fix [51299236176](https://github.com/AjayCSE29/DueBoard/actions/runs/51299236176) and PR [51299256795](https://github.com/AjayCSE29/DueBoard/actions/runs/51299256795) |
 | Financial workflows | Deferred to Phases 4–8 | — |
 | E2E | Deferred to Phase 5/8 | — |
 | AI evaluation | Deferred to Phase 6 | — |
@@ -223,19 +223,19 @@ Backend
   ruff format --check .            passed (68 files)
   ruff check .                     passed
   mypy app                         passed (53 files)
-  pytest -q                        151 passed, 1 third-party warning
+  pytest -q                        159 passed, 1 third-party warning
   alembic check                    No new upgrade operations detected
   clean database 0002 upgrade      passed
   downgrade base                   passed; schema objects removed
   re-upgrade                       passed
 ```
 
-The 151 tests include 76 RLS tests as `dueboard_app`, 23 JWT tests with generated keys, 10 identity API tests, 9 schema-constraint tests, 8 audit/outbox tests, 6 seed tests, and the Phase 1 health/infrastructure tests.
+The 159 tests include 79 RLS tests as `dueboard_app`, 23 JWT tests with generated keys, 15 identity/role API tests, 9 schema-constraint tests, 8 audit/outbox tests, 6 seed tests, and the Phase 1 health/infrastructure tests. The authorization review specifically covers owner-only membership add/update/remove, admin read-only member visibility, admin/tutor/viewer denial, forged role and foreign-workspace attempts, last-owner protection, and audit events for membership changes.
 
 PostgreSQL 16.16 was started with Podman using the committed image/init configuration. `dueboard_app` is non-owner, `NOBYPASSRLS`, has no schema-create, delete, audit-update, or truncate privilege. The schema was also applied to a genuinely empty database and downgraded/re-upgraded successfully.
 
 Known test warning: Starlette's `TestClient` emits a deprecation warning about `httpx` versus `httpx2`. It is third-party and does not fail the suite.
 
-CI: the Phase 2 push and pull-request workflows both passed (backend 45s, frontend 19–22s). The backend job ran migration, `alembic check`, and all 151 tests against PostgreSQL 16. The PR check is the merge gate.
+CI: the original Phase 2 push/PR workflows and the authorization-fix push/PR workflows all passed. The fix run applied migrations through `0003_owner_membership`, ran `alembic check`, and executed all 159 tests against PostgreSQL 16. The follow-up PR check is the merge gate.
 
 Update this table and the CI row only with observed command output or CI run links.

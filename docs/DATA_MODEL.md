@@ -62,7 +62,7 @@ Demo workspaces are isolated rows with `is_demo = true`; they are not shared wit
 
 Unique: `(workspace_id, user_id)`. Index: `(user_id)`.
 
-Business rule: at least one `owner` per workspace. Member removal and role changes are audited. The service-role key is never used to bypass membership for request handling.
+Business rule: at least one `owner` per workspace. The API rejects removing or demoting the last owner. Member additions, removals, and role changes are audited. Only owners may mutate membership; admins may read the member list. The service-role key is never used to bypass membership for request handling.
 
 ### 3.3 `students`
 
@@ -378,12 +378,12 @@ PK: `(workspace_id, key)`. A repeated key with a different `request_hash` is rej
 - Helper functions:
   - `app.current_user_id()` and `app.current_workspace_id()` read transaction-local settings;
   - `app.is_workspace_member`, `app.has_workspace_role`, `app.is_workspace_creator`, and `app.is_demo_workspace` are `SECURITY DEFINER` with fixed `search_path = pg_catalog`, fully qualified tables, typed parameters, no dynamic SQL, and no broad grants.
-- For tenant tables, SELECT requires `workspace_id = app.current_workspace_id()` and membership via the helper. INSERT/UPDATE require membership plus `owner`, `admin`, or `tutor`.
+- For tenant tables, SELECT requires `workspace_id = app.current_workspace_id()` and membership via the helper. Business-table INSERT/UPDATE require membership plus `owner`, `admin`, or `tutor`.
 - `workspaces` is scoped by `id`; creators may insert non-demo workspaces, owners may update them, and no role can delete them in Phase 2.
-- `workspace_members` permits reading one's own membership even before workspace context, plus owner/admin visibility within workspace context. A creator may insert their own initial `owner` membership; admin/owner rules prevent arbitrary escalation.
+- `workspace_members` permits reading one's own membership even before workspace context, plus owner/admin full-list visibility within workspace context. Only owners may insert/update/delete memberships (migration `0003_owner_membership`); admins have no write policy. A creator may insert their own initial `owner` membership.
 - Demo workspaces are excluded by every helper and by the self-membership policy. Ordinary tenant membership cannot read demo rows.
 - Triggers reject changes to `workspace_id`, `workspaces.created_by`, and `workspaces.is_demo`.
-- `audit_events` has no update/delete policies and no UPDATE/DELETE/TRUNCATE privileges for the app role.
+- `audit_events` has no update/delete policies and no UPDATE/DELETE/TRUNCATE privileges for the app role. `workspace_members` is the only table with an app-role DELETE grant, restricted by an owner-only policy.
 - Migrations run as `dueboard_migrator`. The service-role key is not used for tenant-scoped request handling. Supabase `anon`/`authenticated` access to these tables is revoked if those roles exist.
 - Tests connect as the real `dueboard_app` role; the migration role is not used to claim RLS success.
 

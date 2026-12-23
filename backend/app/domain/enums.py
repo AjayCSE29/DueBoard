@@ -20,6 +20,7 @@ class Capability(StrEnum):
     MANAGE_RECONCILIATION = "manage_reconciliation"
     MANAGE_REMINDERS = "manage_reminders"
     VIEW_AUDIT = "view_audit"
+    VIEW_MEMBERS = "view_members"
     MANAGE_AI = "manage_ai"
 
 

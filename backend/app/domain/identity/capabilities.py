@@ -3,8 +3,9 @@ from __future__ import annotations
 from app.core.errors import AppError
 from app.domain.enums import Capability, WorkspaceRole
 
-_VIEWER = frozenset({Capability.VIEW_WORKSPACE, Capability.VIEW_AUDIT})
-_TUTOR = _VIEWER | frozenset(
+# Role model comes from docs/PRODUCT_SPEC.md and ADR 0017.
+# Owner is the only role that may change workspace settings or memberships.
+_BUSINESS = frozenset(
     {
         Capability.MANAGE_STUDENTS,
         Capability.MANAGE_FEES,
@@ -13,14 +14,11 @@ _TUTOR = _VIEWER | frozenset(
         Capability.MANAGE_REMINDERS,
     }
 )
-_ADMIN = _TUTOR | frozenset(
-    {
-        Capability.MANAGE_WORKSPACE,
-        Capability.MANAGE_MEMBERS,
-        Capability.MANAGE_AI,
-    }
-)
-_OWNER = _ADMIN
+
+_VIEWER = frozenset({Capability.VIEW_WORKSPACE, Capability.VIEW_AUDIT})
+_TUTOR = frozenset({Capability.VIEW_WORKSPACE}) | _BUSINESS
+_ADMIN = _TUTOR | frozenset({Capability.VIEW_AUDIT, Capability.VIEW_MEMBERS})
+_OWNER = frozenset(Capability)
 
 ROLE_CAPABILITIES: dict[WorkspaceRole, frozenset[Capability]] = {
     WorkspaceRole.OWNER: _OWNER,

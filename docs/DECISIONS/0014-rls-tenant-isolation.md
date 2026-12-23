@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-23
 - **Related:** ADR 0004, ADR 0016
+- **Superseded in part:** Membership write policies by ADR 0017
 
 ## Context
 
@@ -16,7 +17,7 @@ Workspace isolation must hold even if an API query forgets a `WHERE workspace_id
 - Workspace data policies require:
   - `workspace_id = app.current_workspace_id()`, and
   - `app.is_workspace_member(workspace_id, app.current_user_id())`.
-- Write policies additionally require the caller to hold `owner`, `admin`, or `tutor`; viewer access is read-only at both API and RLS layers.
+- Business write policies require `owner`, `admin`, or `tutor`; viewer access is read-only. Membership writes are owner-only per ADR 0017.
 - Membership recursion is avoided with:
   - a self-membership SELECT policy for `GET /me/workspaces` and membership resolution;
   - a bounded owner/admin membership policy for workspace context;

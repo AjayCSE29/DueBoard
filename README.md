@@ -21,15 +21,15 @@ The product wedge is reconciliation: import a messy statement, surface plausible
 
 - **Frontend:** React 19, strict TypeScript, Vite, Tailwind CSS 4 via `@tailwindcss/vite`, ESLint flat config, Prettier, Vitest, Recharts, Lucide React. A minimal boot screen and tested integer-paise formatter exist; product screens are Phase 3.
 - **Backend:** Python 3.13 via uv, FastAPI, Pydantic v2, pydantic-settings, SQLAlchemy 2, Alembic, Psycopg 3, HTTPX, PyJWT with `cryptography`.
-- **Database:** PostgreSQL 16 with 16 workspace-scoped business tables, composite workspace foreign keys, explicit constraints/indexes, and migration `0002_identity_schema`.
+- **Database:** PostgreSQL 16 with 16 workspace-scoped business tables, composite workspace foreign keys, explicit constraints/indexes, and migrations `0002_identity_schema` and `0003_owner_membership`.
 - **Financial model:** integer paise only; obligation lifecycle (`active`, `waived`, `cancelled`) is stored, while settlement (`pending`, `partially_paid`, `paid`) is derived from posted allocations in `fee_obligation_balances`.
-- **Tenant security:** RLS on every business table, transaction-local user/workspace context, `dueboard_app` non-owner role with `NOBYPASSRLS`, and append-only audit permissions.
-- **Identity:** ES256/RS256 Supabase access-token verification via JWKS with bounded cache/timeout, issuer/audience/expiry/subject validation, and explicit 401/503 handling.
-- **Endpoints:** `GET /health/live`, `GET /health/ready`, `GET /api/v1/me`, `GET /api/v1/me/workspaces`, `GET /api/v1/workspaces/{id}`, `POST /api/v1/workspaces`.
+- **Tenant security:** RLS on every business table, transaction-local user/workspace context, `dueboard_app` non-owner role with `NOBYPASSRLS`, append-only audit permissions, and owner-only membership writes.
+- **Identity and roles:** ES256/RS256 Supabase access-token verification via JWKS. Owner alone manages settings and members; admin/tutor manage business resources; admin can read audit and the member list; viewer is read-only.
+- **Endpoints:** `GET /health/live`, `GET /health/ready`, `GET /api/v1/me`, `GET /api/v1/me/workspaces`, `GET /api/v1/workspaces/{id}`, `POST /api/v1/workspaces`, and `/api/v1/workspaces/{id}/members` (`GET` owner/admin; `POST`/`PATCH`/`DELETE` owner only).
 - **Demo:** deterministic synthetic `demo.v1` workspace with students, fee structures, obligations, statement import, transactions, and a candidate. It is reset-only and hidden from ordinary tenant access.
 - **CI:** frontend and backend checks, clean database migration, and tests using the real app role.
 
-No student, fee, payment, import, reconciliation, receipt, reminder, or AI API exists yet. Tables are in place; workflows are not.
+No student, fee, payment, import, reconciliation, receipt, reminder, or AI API exists yet. Tables are in place; workflows are not. Membership management exists within the identity boundary.
 
 ## Repository layout
 
@@ -114,7 +114,7 @@ The MVP deployment target is Vercel (frontend), Railway (API and worker), and Su
 
 - Live Supabase JWKS verification has not been executed; tests use generated keys and mocked JWKS.
 - A Supabase project using only legacy HS256 signing cannot use this JWKS-only verifier; enable asymmetric signing.
-- Member invitation/removal endpoints are not implemented.
+- Owner-only member add/update/remove is implemented; admin has read-only member visibility. A direct owner-role SQL client could still remove the final owner because the last-owner guard is service-level.
 - No financial/product API, worker consumer, upload path, or frontend product screens exist yet.
 - No rate limiting or application-level quotas are implemented in this phase.
 

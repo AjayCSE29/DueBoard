@@ -94,7 +94,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 ## Phase 2 — Database and identity
 
-**Status:** Complete locally and in CI. Live Supabase JWKS verification was not possible because no project credentials exist and remains an explicit limitation.
+**Status:** Complete locally and in CI, including the post-merge owner-only membership authorization correction (`0003_owner_membership`). Live Supabase JWKS verification remains an explicit limitation.
 **Goal:** Workspace-scoped, authenticated, tenant-isolated persistence.
 
 ### Work completed
@@ -102,16 +102,16 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 - `0002_identity_schema` migration: all 16 tables, composite workspace foreign keys, constraints, partial indexes, derived `fee_obligation_balances` view, RLS on every table, append-only audit privileges, and explicit app grants.
 - Separate `dueboard_migrator` (schema owner) and `dueboard_app` (non-owner, `NOBYPASSRLS`, no delete/schema creation) roles.
 - PyJWT + `cryptography` JWKS verifier for ES256/RS256 with issuer/audience/expiry/`nbf`/subject checks, bounded cache/timeout, rotation handling, and no service-role auth path.
-- Identity endpoints: `GET /me`, `GET /me/workspaces`, `GET /workspaces/{id}`, `POST /workspaces`.
-- Membership resolution, role capability matrix, transaction-local `app.current_user_id`/`app.current_workspace_id`.
+- Identity endpoints: `GET /me`, `GET /me/workspaces`, `GET /workspaces/{id}`, `POST /workspaces`, and owner/admin member-list plus owner-only add/update/remove membership routes.
+- Membership resolution, corrected role capability matrix (owner-only settings/members), transaction-local `app.current_user_id`/`app.current_workspace_id`, and owner-only membership policies in migration `0003_owner_membership`.
 - Deterministic synthetic demo seed/reset (`demo.v1`), hidden from ordinary app-role access.
 - Audit and outbox helpers with workspace-context enforcement, sensitive-key rejection, advisory-locked audit sequence, and caller transaction semantics.
-- 151 backend tests, including 76 RLS tests as the app role and 23 mocked JWKS security tests.
+- 159 backend tests, including 79 RLS tests as the app role and 23 mocked JWKS security tests.
 
 ### Work not completed in Phase 2
 
 - Live Supabase JWKS verification (no configured project).
-- Member invitation/removal endpoints.
+- Database-level last-owner constraint (service-level guard exists).
 - Any financial/product API, worker consumer, or frontend product screen.
 
 ### Acceptance criteria
@@ -124,14 +124,16 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 6. RLS is enabled on every workspace-scoped table, verified by introspection. **Met (16/16 tables).**
 7. Service-role key is not used for request-scoped authorization. **Met by design and configuration; no service-role credential is present.**
 8. Live Supabase JWKS verification. **Not performed; explicit gap.**
+9. Owner-only settings and membership mutations at API and RLS levels. **Met locally; admin member read visibility preserved.**
 
 ### Verification evidence
 
-- Clean PostgreSQL 16 database: `0002_identity_schema` upgrade, downgrade to base, and re-upgrade passed; `alembic check` reports no drift.
-- 151 backend tests passed locally; RLS tests always use `dueboard_app`.
+- Clean PostgreSQL 16 database: migrations through `0003_owner_membership` upgrade, downgrade to base, and re-upgrade passed; `alembic check` reports no drift.
+- 159 backend tests passed locally; 79 RLS tests always use `dueboard_app`.
 - Role introspection: app role is non-owner, `rolbypassrls = false`, no schema-create/DELETE/audit-UPDATE/TRUNCATE privileges.
 - JWT: 23 tests cover ES256/RS256 and all required negative cases using generated keys and mocked JWKS.
-- CI passed on the Phase 2 branch and pull request: [run 51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688). Frontend and backend jobs passed; backend ran migration, drift check, and the full suite against PostgreSQL 16.
+- Base Phase 2 CI passed: [run 51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688).
+- Authorization-fix CI passed: [run 51299236176](https://github.com/AjayCSE29/DueBoard/actions/runs/51299236176) (push) and [run 51299256795](https://github.com/AjayCSE29/DueBoard/actions/runs/51299256795) (PR). Backend ran migrations through `0003`, drift check, and all 159 tests against PostgreSQL 16.
 
 ## Phase 3 — Frontend
 

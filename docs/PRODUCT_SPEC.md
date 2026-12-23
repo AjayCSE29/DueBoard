@@ -50,14 +50,14 @@ Existing tools often force a full school-ERP workflow or assume an integrated pa
 
 ### Roles
 
-| Role | Capabilities |
-|---|---|
-| `owner` | Everything, including workspace settings and member management |
-| `admin` | Manage students, fees, imports, reconciliation, reminders, reports |
-| `tutor` | Manage students/fees, import statements, propose/confirm reconciliation |
-| `viewer` | Read-only access to ledger, reconciliation, reports, audit |
+| Role | Capabilities | Explicit limits |
+|---|---|---|
+| `owner` | Full workspace access, settings, membership management, all business workflows, audit | Workspace must retain at least one owner |
+| `admin` | Manage students, fees, imports, reconciliation, reminders; read reports and audit; read the member list | Cannot change workspace settings; cannot add, remove, promote or demote members; cannot use AI-management capability |
+| `tutor` | Manage students/fees/imports/reconciliation/reminders | Cannot change settings or memberships; no audit-list or member-list access by default |
+| `viewer` | Read-only ledger, reconciliation, reports and audit history | No mutations of any kind |
 
-Roles are enforced server-side from membership records, not from the client.
+Roles are enforced server-side from membership records, not from the client. Admin member-list visibility is read-only and separate from membership management. Only an owner can invite, remove, promote or demote members. Replacing a role or workspace ID in a request never changes the authenticated actor's role.
 
 ## 4. Core journeys
 
@@ -115,7 +115,7 @@ Requirement IDs are stable and referenced by the roadmap and tests. Priority: **
 | FR-AUTH-02 | P0 | Resolve workspace membership from the database on every request; client-supplied workspace IDs are requests, never authorization. |
 | FR-AUTH-03 | P0 | Support `owner`, `admin`, `tutor`, and `viewer` roles with explicit capability checks. |
 | FR-AUTH-04 | P0 | Prevent any cross-workspace read or mutation, enforced in the API and verified at the RLS layer. |
-| FR-AUTH-05 | P1 | Allow an owner to invite or remove members. |
+| FR-AUTH-05 | P1 | Allow an owner to invite, remove, promote or demote members; admins may read the member list but cannot mutate it. |
 | FR-DEMO-01 | P0 | Provide a synthetic demo workspace that is labelled, isolated, and resettable. |
 | FR-DEMO-02 | P0 | Demo data must be visibly fictional and must never be presented as a real transaction. |
 

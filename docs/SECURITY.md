@@ -70,7 +70,7 @@
 ## 6. Authorization and tenant isolation (implemented)
 
 - Every request resolves the verified user, then loads workspace membership from PostgreSQL. Path workspace IDs are validated; header/body workspace IDs never grant access.
-- Role capability matrix: owner/admin manage the workspace and members; owner/admin/tutor manage students, fees, imports, reconciliation, and reminders; viewer is read-only. Only SQL policies may grant owner membership escalation.
+- Role capability matrix: **owner** alone manages workspace settings and memberships. Admin/tutor manage business resources; admin can also read audit and the member list; viewer is read-only. Admin cannot add/remove/promote/demote members or grant owner. API and RLS both enforce owner-only membership mutations.
 - API authorization is authoritative. RLS is defense in depth.
 - Request transactions run as `dueboard_app` (non-owner, `NOBYPASSRLS`) with transaction-local `app.current_user_id` and `app.current_workspace_id`. Pooled connections cannot retain context.
 - All 16 business tables have RLS and workspace-aware policies. Missing/invalid context returns no rows.
@@ -167,6 +167,8 @@
 
 ## 15. Security acceptance tests (must exist and pass)
 
+Phase 2 authorization review added explicit tests for owner-only membership writes, admin read-only member visibility, tutor/viewer denial, forged role/workspace attempts, and owner add/update/promote/remove flows.
+
 1. Token from a different issuer/audience, expired token, tampered signature, and `alg: none` are rejected.
 2. A valid user cannot read or mutate a foreign workspace via any route, including confirm/import/export.
 3. A client-supplied workspace ID or role cannot override authenticated membership.
@@ -193,7 +195,7 @@
 
 - **Live Supabase JWKS verification was not performed.** No live project/credentials existed. Verification is tested with generated keys and mocked JWKS only.
 - A Supabase project using only legacy HS256 signing cannot use this JWKS-only path; enable asymmetric signing before production.
-- No member-management endpoint exists in Phase 2; membership read policy and DB role rules are implemented, but invitation/removal workflows are deferred.
+- Member management is owner-only via `GET`/`POST`/`PATCH`/`DELETE /workspaces/{id}/members...`; admins can read the list but not mutate it. The service prevents removing or demoting the last owner, but a direct owner-role SQL client is not prevented by the database from orphaning a workspace.
 - No rate limiting, WAF, or application-level quotas are implemented yet; platform defaults only.
 - No MFA enforcement beyond what Supabase Auth is configured to require.
 - No formal penetration test is claimed.

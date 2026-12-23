@@ -381,13 +381,25 @@ def test_workspace_a_cannot_delete_workspace_b(
         statement = text(f"DELETE FROM {table} WHERE id = :row_id")
         params = {"row_id": b.row_ids[table]}
 
-    with Session(app_engine) as session, pytest.raises(DBAPIError), session.begin():
-        _set_context(
-            session,
-            seeded_tenants.a.user_id,
-            seeded_tenants.a.workspace_id,
-        )
-        session.execute(statement, params)
+    with Session(app_engine) as session:
+        if table == "workspace_members":
+            # Owners may delete members, but workspace A's owner cannot see B's rows.
+            with session.begin():
+                _set_context(
+                    session,
+                    seeded_tenants.a.user_id,
+                    seeded_tenants.a.workspace_id,
+                )
+                result = session.execute(statement, params)
+                assert result.rowcount == 0
+        else:
+            with pytest.raises(DBAPIError), session.begin():
+                _set_context(
+                    session,
+                    seeded_tenants.a.user_id,
+                    seeded_tenants.a.workspace_id,
+                )
+                session.execute(statement, params)
 
 
 def test_workspace_id_cannot_be_changed(
@@ -625,3 +637,145 @@ def test_workspace_identity_fields_are_immutable(
             {"workspace_id": a.workspace_id},
         )
     assert is_demo is False
+
+
+def test_admin_can_manage_business_but_not_settings_or_memberships(
+    app_engine: Engine,
+    migrator_engine: Engine,
+    seeded_tenants: TwoTenants,
+) -> None:
+    a = seeded_tenants.a
+    admin_user = uuid.uuid4()
+    tutor_user = uuid.uuid4()
+    tutor_member_id = uuid.uuid4()
+    with Session(migrator_engine) as session, session.begin():
+        session.add_all(
+            [
+                WorkspaceMember(
+                    workspace_id=a.workspace_id,
+                    user_id=admin_user,
+                    role="admin",
+                ),
+                WorkspaceMember(
+                    id=tutor_member_id,
+                    workspace_id=a.workspace_id,
+                    user_id=tutor_user,
+                    role="tutor",
+                ),
+            ]
+        )
+
+    with Session(app_engine) as session, session.begin():
+        _set_context(session, admin_user, a.workspace_id)
+        assert session.scalar(text("SELECT count(*) FROM workspace_members")) == 3
+
+        session.add(
+            Student(
+                workspace_id=a.workspace_id,
+                display_name="Admin-created student",
+                status="active",
+            )
+        )
+        session.flush()
+        updated_student = session.execute(
+            text("UPDATE students SET display_name = 'Admin-updated' WHERE id = :id"),
+            {"id": a.student_id},
+        )
+        assert updated_student.rowcount == 1
+
+        updated_workspace = session.execute(
+            text("UPDATE workspaces SET name = 'Admin rename attempt' WHERE id = :id"),
+            {"id": a.workspace_id},
+        )
+        assert updated_workspace.rowcount == 0
+
+        owner_change = session.execute(
+            text("UPDATE workspace_members SET role = 'viewer' WHERE id = :id"),
+            {"id": a.member_id},
+        )
+        assert owner_change.rowcount == 0
+
+        tutor_promotion = session.execute(
+            text("UPDATE workspace_members SET role = 'owner' WHERE id = :id"),
+            {"id": tutor_member_id},
+        )
+        assert tutor_promotion.rowcount == 0
+
+        tutor_delete = session.execute(
+            text("DELETE FROM workspace_members WHERE id = :id"),
+            {"id": tutor_member_id},
+        )
+        assert tutor_delete.rowcount == 0
+
+    with Session(app_engine) as session, pytest.raises(DBAPIError), session.begin():
+        _set_context(session, admin_user, a.workspace_id)
+        session.add(
+            WorkspaceMember(
+                workspace_id=a.workspace_id,
+                user_id=uuid.uuid4(),
+                role="viewer",
+            )
+        )
+        session.flush()
+
+
+def test_owner_can_insert_update_and_delete_members(
+    app_engine: Engine,
+    migrator_engine: Engine,
+    seeded_tenants: TwoTenants,
+) -> None:
+    a = seeded_tenants.a
+    target_user = uuid.uuid4()
+    with Session(app_engine) as session, session.begin():
+        _set_context(session, a.user_id, a.workspace_id)
+        member = WorkspaceMember(
+            workspace_id=a.workspace_id,
+            user_id=target_user,
+            role="tutor",
+        )
+        session.add(member)
+        session.flush()
+        member.role = "viewer"
+        session.flush()
+        member_id = member.id
+        session.delete(member)
+        session.flush()
+
+    with Session(migrator_engine) as session:
+        assert (
+            session.scalar(
+                text("SELECT count(*) FROM workspace_members WHERE id = :id"),
+                {"id": member_id},
+            )
+            == 0
+        )
+
+
+def test_admin_can_read_member_list_but_tutor_only_sees_self(
+    app_engine: Engine,
+    migrator_engine: Engine,
+    seeded_tenants: TwoTenants,
+) -> None:
+    a = seeded_tenants.a
+    admin_user = uuid.uuid4()
+    tutor_user = uuid.uuid4()
+    with Session(migrator_engine) as session, session.begin():
+        session.add_all(
+            [
+                WorkspaceMember(
+                    workspace_id=a.workspace_id,
+                    user_id=admin_user,
+                    role="admin",
+                ),
+                WorkspaceMember(
+                    workspace_id=a.workspace_id,
+                    user_id=tutor_user,
+                    role="tutor",
+                ),
+            ]
+        )
+
+    with context_connection(app_engine, admin_user, a.workspace_id) as connection:
+        assert connection.scalar(text("SELECT count(*) FROM workspace_members")) == 3
+    with context_connection(app_engine, tutor_user, a.workspace_id) as connection:
+        assert connection.scalar(text("SELECT count(*) FROM workspace_members")) == 1

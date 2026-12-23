@@ -147,7 +147,7 @@ Rules:
 - `core/errors.py` provides one envelope (`code`, `message`, `request_id`, optional safe field details) for controlled, validation, HTTP, and unexpected errors. Unexpected error responses do not include exception text or stack traces.
 - `main.py` configures CORS from environment settings, installs middleware and handlers, and disables docs in production.
 - `auth/` verifies Supabase ES256/RS256 access tokens with cached JWKS, required claims, subject UUID validation, and bounded refresh/timeout. Identity endpoints receive only a verified user UUID.
-- `domain/identity/` resolves memberships and capabilities and implements `/api/v1/me`, `/me/workspaces`, workspace access, and atomic workspace creation with the creator's owner membership.
+- `domain/identity/` resolves memberships and capabilities and implements `/api/v1/me`, `/me/workspaces`, workspace access, atomic workspace creation with the creator's owner membership, and owner-only membership add/update/remove. Admins can read the member list but cannot mutate it.
 - Migration `0002_identity_schema` creates all 16 tables, composite workspace foreign keys, the derived settlement view, RLS on every table, append-only audit permissions, and explicit app-role grants.
 - Demo seed/reset and audit/outbox helpers exist. No financial/product API or AI/notification workflow exists yet.
 
@@ -181,17 +181,18 @@ Request
 ```
 
 Public health endpoints bypass authentication by design. Identity endpoints are
-`GET /api/v1/me`, `GET /api/v1/me/workspaces`, `GET /api/v1/workspaces/{id}`, and
-`POST /api/v1/workspaces`. The verified JWT subject and database membership record are the only
-authorization inputs. A workspace ID in the path is validated against membership; header/body
+`GET /api/v1/me`, `GET /api/v1/me/workspaces`, `GET /api/v1/workspaces/{id}`,
+`POST /api/v1/workspaces`, and `/api/v1/workspaces/{id}/members` (`GET` owner/admin,
+`POST`/`PATCH`/`DELETE` owner only). The verified JWT subject and database membership record are
+the only authorization inputs. A workspace ID in the path is validated against membership; header/body
 workspace IDs never grant access. API authorization is authoritative; RLS is defense in depth.
 
 ### 4.3 Database access and RLS (implemented)
 
-- The API connects as `dueboard_app`: non-owner, `NOBYPASSRLS`, no schema creation, no delete privileges. Every request transaction sets `app.current_user_id` and `app.current_workspace_id` with transaction-local `set_config`.
-- RLS is enabled on all 16 business tables. Tenant reads require the current workspace and membership; writes additionally require `owner`, `admin`, or `tutor`. Demo workspaces are excluded by membership helpers.
+- The API connects as `dueboard_app`: non-owner, `NOBYPASSRLS`, no schema creation, and no delete privileges except owner-policy DELETE on `workspace_members` (migration `0003_owner_membership`). Every request transaction sets `app.current_user_id` and `app.current_workspace_id` with transaction-local `set_config`.
+- RLS is enabled on all 16 business tables. Tenant reads require the current workspace and membership. Business writes require `owner`, `admin`, or `tutor`; workspace/member writes require `owner`. Admins may read the member list but have no membership write policy. Demo workspaces are excluded by membership helpers.
 - Membership recursion is avoided with a self-membership policy and fixed-search-path `SECURITY DEFINER` helpers; see ADR 0014.
-- Migrations and seeding use `dueboard_migrator`. The Supabase service-role key is server-only and never used for ordinary request scoping.
+- Migration `0003_owner_membership` removes admin membership write policies, adds owner-only insert/update/delete policies, and grants DELETE on `workspace_members` to the app role. Migrations and seeding use `dueboard_migrator`. The Supabase service-role key is server-only and never used for ordinary request scoping.
 - The worker role is not implemented yet; the outbox table and helper exist, but no consumer runs in Phase 2.
 
 ### 4.4 Financial state machine

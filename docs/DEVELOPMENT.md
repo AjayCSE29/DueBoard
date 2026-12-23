@@ -71,6 +71,8 @@ npm run dev
 - `GET http://localhost:8000/health/live` — process liveness; no database dependency.
 - `GET http://localhost:8000/health/ready` — real database check; `503` if missing or unavailable.
 - `GET http://localhost:8000/docs` — OpenAPI UI in development/test only.
+- `GET /api/v1/workspaces/{id}/members` — owner/admin read-only member list.
+- `POST|PATCH|DELETE /api/v1/workspaces/{id}/members...` — owner-only membership changes.
 
 ## 4. Local PostgreSQL
 
@@ -176,7 +178,7 @@ The script requires:
 - a reachable PostgreSQL database with both `DATABASE_URL` (app role) and `MIGRATION_DATABASE_URL` (migrator role) configured, normally from `.env`;
 - no live AI or Supabase credentials.
 
-It runs a frozen backend install, Alembic upgrade + drift check, Ruff, strict mypy, pytest (including RLS/API integration tests as `dueboard_app`), then a clean frontend install and checks. It fails immediately and does not silently skip database checks. It applies migrations to the configured development database.
+It runs a frozen backend install, Alembic upgrade + drift check, Ruff, strict mypy, pytest (including owner-only membership, RLS, and API integration tests as `dueboard_app`), then a clean frontend install and checks. It fails immediately and does not silently skip database checks. It applies migrations to the configured development database.
 
 ## 7. Money formatting boundary
 
@@ -189,7 +191,7 @@ Authoritative money is integer paise. The frontend utility `frontend/src/lib/mon
 - **Frontend:** Node 24, `npm ci`, Prettier check, ESLint, TypeScript, Vitest, production build.
 - **Backend:** Python 3.13, frozen uv sync, PostgreSQL 16 service, local role bootstrap, Ruff format/lint, strict mypy, Alembic upgrade + drift check, pytest with RLS/API integration tests as `dueboard_app`.
 
-CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. Phase 1 and Phase 2 push/PR runs both passed; the Phase 2 backend job ran the migration, drift check, and the full test suite against PostgreSQL 16.
+CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. Phase 1, Phase 2, and the owner-only membership authorization fix push/PR runs passed; the fix backend job ran migrations through `0003`, drift check, and all tests against PostgreSQL 16.
 
 ## 9. Troubleshooting
 
