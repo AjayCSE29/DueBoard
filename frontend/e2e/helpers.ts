@@ -4,6 +4,8 @@ export const USER_ID = '22222222-2222-4222-8222-222222222222'
 export const WORKSPACE_ID = '11111111-1111-4111-8111-111111111111'
 export const SECOND_WORKSPACE_ID = '55555555-5555-4555-8555-555555555555'
 export const MEMBER_ID = '33333333-3333-4333-8333-333333333333'
+export const STUDENT_ID = '88888888-8888-4888-8888-888888888888'
+export const ARCHIVED_STUDENT_ID = '99999999-9999-4999-8999-999999999999'
 
 type Role = 'owner' | 'admin' | 'tutor' | 'viewer'
 
@@ -58,10 +60,29 @@ export async function seedSession(page: Page): Promise<void> {
   }, JSON.stringify(session))
 }
 
+export interface StudentRecord {
+  id: string
+  workspace_id: string
+  display_name: string
+  status: 'active' | 'archived'
+  contact_phone: string | null
+  contact_email: string | null
+  guardian_name: string | null
+  notes: string | null
+  archived_at: string | null
+  created_at: string
+  updated_at: string
+}
+
 export interface ApiState {
   workspaces: WorkspaceRecord[]
   members: Array<{ id: string; user_id: string; role: Role; created_at: string }>
+  students: Record<string, StudentRecord[]>
+  nextStudentId: number
   memberListRequests: number
+  studentListRequests: number
+  studentMutations: number
+  studentListFailures: number
 }
 
 export async function installApi(
@@ -70,6 +91,8 @@ export async function installApi(
     role?: Role
     workspaces?: WorkspaceRecord[]
     members?: ApiState['members']
+    students?: Record<string, StudentRecord[]>
+    studentListFailures?: number
   } = {},
 ): Promise<ApiState> {
   const state: ApiState = {
@@ -92,7 +115,56 @@ export async function installApi(
         created_at: '2026-01-01T00:00:00+00:00',
       },
     ],
+    students: options.students ?? {
+      [WORKSPACE_ID]: [
+        {
+          id: STUDENT_ID,
+          workspace_id: WORKSPACE_ID,
+          display_name: 'Aarav Sharma',
+          status: 'active',
+          contact_phone: '+91 98765 43210',
+          contact_email: 'aarav@example.test',
+          guardian_name: 'Meera Sharma',
+          notes: null,
+          archived_at: null,
+          created_at: '2026-01-01T00:00:00+00:00',
+          updated_at: '2026-01-02T00:00:00+00:00',
+        },
+        {
+          id: ARCHIVED_STUDENT_ID,
+          workspace_id: WORKSPACE_ID,
+          display_name: 'Diya Patel',
+          status: 'archived',
+          contact_phone: null,
+          contact_email: 'diya@example.test',
+          guardian_name: null,
+          notes: null,
+          archived_at: '2026-02-01T00:00:00+00:00',
+          created_at: '2026-01-01T00:00:00+00:00',
+          updated_at: '2026-02-01T00:00:00+00:00',
+        },
+      ],
+      [SECOND_WORKSPACE_ID]: [
+        {
+          id: '77777777-7777-4777-8777-777777777777',
+          workspace_id: SECOND_WORKSPACE_ID,
+          display_name: 'Zoya Khan',
+          status: 'active',
+          contact_phone: null,
+          contact_email: null,
+          guardian_name: null,
+          notes: null,
+          archived_at: null,
+          created_at: '2026-01-01T00:00:00+00:00',
+          updated_at: '2026-01-02T00:00:00+00:00',
+        },
+      ],
+    },
+    nextStudentId: 1,
     memberListRequests: 0,
+    studentListRequests: 0,
+    studentMutations: 0,
+    studentListFailures: options.studentListFailures ?? 0,
   }
 
   await page.route('**/api/v1/**', async (route) => {
@@ -141,6 +213,112 @@ export async function installApi(
       return workspace
         ? json(workspace)
         : json({ error: { code: 'not_found', message: 'Not found.' } }, 404)
+    }
+
+    const studentListMatch = path.match(/^\/api\/v1\/workspaces\/([0-9a-f-]+)\/students$/)
+    if (studentListMatch && request.method() === 'GET') {
+      state.studentListRequests += 1
+      if (state.studentListFailures > 0) {
+        state.studentListFailures -= 1
+        return json(
+          { error: { code: 'student_service_unavailable', message: 'Try again shortly.' } },
+          503,
+        )
+      }
+      const workspaceStudents = state.students[studentListMatch[1] ?? ''] ?? []
+      const status = url.searchParams.get('status') ?? 'active'
+      const search = (url.searchParams.get('search') ?? '').trim().toLowerCase()
+      const page = Number(url.searchParams.get('page') ?? '1')
+      const pageSize = Number(url.searchParams.get('page_size') ?? '25')
+      const filtered = workspaceStudents
+        .filter((student) => status === 'all' || student.status === status)
+        .filter((student) => !search || student.display_name.toLowerCase().includes(search))
+        .sort(
+          (left, right) =>
+            left.display_name.toLowerCase().localeCompare(right.display_name.toLowerCase()) ||
+            left.id.localeCompare(right.id),
+        )
+      return json({
+        students: filtered.slice((page - 1) * pageSize, page * pageSize),
+        total: filtered.length,
+        page,
+        page_size: pageSize,
+        total_pages: filtered.length === 0 ? 0 : Math.ceil(filtered.length / pageSize),
+      })
+    }
+    if (studentListMatch && request.method() === 'POST') {
+      state.studentMutations += 1
+      const body = request.postDataJSON() as Record<string, unknown>
+      const displayName = body.display_name
+      const student: StudentRecord = {
+        id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(state.nextStudentId).padStart(12, '0')}`,
+        workspace_id: studentListMatch[1] ?? '',
+        display_name: typeof displayName === 'string' ? displayName : 'New Student',
+        status: 'active',
+        contact_phone: (body.contact_phone as string | null | undefined) ?? null,
+        contact_email: (body.contact_email as string | null | undefined) ?? null,
+        guardian_name: (body.guardian_name as string | null | undefined) ?? null,
+        notes: (body.notes as string | null | undefined) ?? null,
+        archived_at: null,
+        created_at: '2026-12-23T00:00:00+00:00',
+        updated_at: '2026-12-23T00:00:00+00:00',
+      }
+      state.nextStudentId += 1
+      state.students[student.workspace_id] = [
+        ...(state.students[student.workspace_id] ?? []),
+        student,
+      ]
+      return json(student, 201)
+    }
+
+    const studentDetailMatch = path.match(
+      /^\/api\/v1\/workspaces\/([0-9a-f-]+)\/students\/([0-9a-f-]+)$/,
+    )
+    if (studentDetailMatch) {
+      const workspaceStudents = state.students[studentDetailMatch[1] ?? ''] ?? []
+      const student = workspaceStudents.find((item) => item.id === studentDetailMatch[2])
+      if (!student) {
+        return json({ error: { code: 'student_not_found', message: 'Not found.' } }, 404)
+      }
+      if (request.method() === 'GET') return json(student)
+      if (request.method() === 'PATCH') {
+        state.studentMutations += 1
+        const body = request.postDataJSON() as Record<string, unknown>
+        for (const field of [
+          'display_name',
+          'contact_phone',
+          'contact_email',
+          'guardian_name',
+          'notes',
+        ] as const) {
+          if (field in body) {
+            Object.assign(student, { [field]: body[field] })
+          }
+        }
+        student.updated_at = '2026-12-24T00:00:00+00:00'
+        return json(student)
+      }
+    }
+
+    const studentActionMatch = path.match(
+      /^\/api\/v1\/workspaces\/([0-9a-f-]+)\/students\/([0-9a-f-]+)\/(archive|restore)$/,
+    )
+    if (studentActionMatch && request.method() === 'POST') {
+      state.studentMutations += 1
+      const workspaceStudents = state.students[studentActionMatch[1] ?? ''] ?? []
+      const student = workspaceStudents.find((item) => item.id === studentActionMatch[2])
+      if (!student) {
+        return json({ error: { code: 'student_not_found', message: 'Not found.' } }, 404)
+      }
+      if (studentActionMatch[3] === 'archive') {
+        student.status = 'archived'
+        student.archived_at = '2026-12-24T00:00:00+00:00'
+      } else {
+        student.status = 'active'
+        student.archived_at = null
+      }
+      student.updated_at = '2026-12-24T00:00:00+00:00'
+      return json(student)
     }
 
     const membersMatch = path.match(/^\/api\/v1\/workspaces\/([0-9a-f-]+)\/members$/)

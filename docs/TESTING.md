@@ -1,7 +1,7 @@
 # DueBoard — Testing Strategy
 
-**Version:** 0.5 (Phase 4A)
-**Status:** Backend identity/RLS/security, demo lifecycle, student management API, and frontend unit/component/routing/Playwright tests are implemented and executed locally. Fee/payment/import/reconciliation/report APIs and frontend student integration remain later milestones. Live Supabase verification was not possible.
+**Version:** 0.6 (Phase 4B)
+**Status:** Backend identity/RLS/security, demo lifecycle, student management API, and the student management frontend are implemented and executed locally. Fee/payment/import/reconciliation/report APIs and their frontend screens remain later milestones. Live Supabase verification was not possible.
 
 ## 1. Principles
 
@@ -213,11 +213,12 @@ A change is mergeable only when:
 | Demo cleanup CLI | Complete locally | 6 tests: executor-only URL, role verification, bounded batch, missing config, sanitized output |
 | Demo frontend mode | Complete locally | 102 Vitest tests and 17 Playwright tests (normal + real-backend demo); sessionStorage lifecycle, mode isolation, transient-outage retry, storage preflight, banner, restore/reset/exit, 360/390/desktop |
 | Student management API | Complete locally | 35 API/domain/RLS/concurrency tests: CRUD, phone validation, archive/restore locking, filters/search/pagination/offset bounds, role matrix, cross-workspace denial, audit integrity/privacy/rollback, direct `dueboard_app` isolation |
+| Student management frontend | Complete locally | 127 Vitest and 27 Playwright tests overall; student-specific contracts, query keys/params, loading/empty/error, search/filter/pagination, create/edit/clear, details, archive/restore, roles, workspace switching, demo isolation, 360/390/desktop |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
 | CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
 | Financial workflows | Deferred to Phases 4–8 | — |
-| Frontend shell | Complete locally | 57 Vitest tests, production build |
+| Frontend shell and student management | Complete locally | 127 Vitest tests, 27 Playwright tests, production build |
 | Browser verification | Complete locally | 12 Playwright tests at 360/390/desktop; evidence in `docs/evidence/phase3/` |
 | Public demo entry | **Blocked** | No safe backend demo authorization boundary; no bypass implemented |
 | E2E | Deferred to Phase 5/8 | — |
@@ -342,6 +343,32 @@ Evidence screenshots: desktop demo overview/Students, 390px overview after reloa
 
 `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` remain false by default. ADR 0019 remains **Proposed** and Phase 3 remains **In progress**.
 
+### Phase 4B student management frontend (23 December 2026)
+
+Observed locally:
+
+```text
+frontend Prettier / ESLint / TS     passed
+frontend Vitest                     127 passed (15 files)
+frontend production build           passed
+Playwright normal + demo            27 passed
+backend pytest -q                   254 passed, 1 third-party warning
+scripts/check.sh                    all backend + frontend checks passed
+```
+
+Phase 4B adds student contracts, React Query hooks, form/dialog components and a functional Students page. Coverage includes:
+
+- Zod response/request validation and digit-containing phone validation aligned with the backend;
+- workspace/filter-aware query keys, exact list parameters, no query without a workspace, and no query in demo mode;
+- mutation invalidation for list/detail queries and API error propagation;
+- loading, empty, search-no-results, list error/retry, pending mutation and mutation failure states;
+- create validation/success, edit prefill/preserve/clear, details, archive confirmation and restore;
+- viewer read-only behavior and owner/admin/tutor controls;
+- workspace switching without stale records and no demo student API requests;
+- Playwright list/search, filters, create, edit/clear, details, archive/restore, viewer, API failure retry, demo isolation and 360/390/desktop overflow checks.
+
+Evidence: `docs/evidence/phase4b/`. Phase 4 remains in progress; fee/payment/reconciliation/report workflows remain deferred.
+
 ### Phase 4A student management API (23 December 2026)
 
 Observed locally:
@@ -368,7 +395,7 @@ Phase 4A adds 35 student API/domain/RLS/concurrency tests covering:
 - direct RLS isolation as the real `dueboard_app` role with workspace context present, absent, and foreign;
 - defensive validation of unrepresentable pagination offsets.
 
-No Alembic migration was added; the existing `students` table and RLS policies are used unchanged. The frontend Students screen remains a backend-pending placeholder until Phase 4B.
+No Alembic migration was added; the existing `students` table and RLS policies are used unchanged. Phase 4B integrates the frontend Students screen against this API.
 
 ### Phase 3 execution (23 December 2026)
 

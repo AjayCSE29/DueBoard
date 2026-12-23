@@ -71,6 +71,31 @@ function mockApi(
         }),
       )
     }
+    if (new URL(url).pathname === `/api/v1/workspaces/${TEST_WORKSPACE_ID}/students`) {
+      return Promise.resolve(
+        jsonResponse({
+          students: [
+            {
+              id: '88888888-8888-4888-8888-888888888888',
+              workspace_id: TEST_WORKSPACE_ID,
+              display_name: 'Test Student A',
+              status: 'active',
+              contact_phone: null,
+              contact_email: null,
+              guardian_name: null,
+              notes: null,
+              archived_at: null,
+              created_at: '2026-01-01T00:00:00+00:00',
+              updated_at: '2026-01-01T00:00:00+00:00',
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 25,
+          total_pages: 1,
+        }),
+      )
+    }
     if (url.endsWith(`/api/v1/workspaces/${TEST_WORKSPACE_ID}/members`)) {
       return Promise.resolve(
         jsonResponse({
@@ -199,7 +224,7 @@ describe('application routing', () => {
     )
 
     expect(await screen.findByRole('heading', { name: 'Students' })).toBeVisible()
-    expect(screen.getByText(/Student CRUD endpoints are not implemented/i)).toBeVisible()
+    expect(await screen.findByText('Test Student A')).toBeVisible()
   })
 
   it('shows workspace creation when the user has no workspace', async () => {
@@ -280,8 +305,7 @@ describe('synthetic demo shell', () => {
 
     expect(await screen.findByRole('heading', { name: 'Students' })).toBeVisible()
     expect(screen.getAllByText('Synthetic demo').length).toBeGreaterThan(0)
-    expect(screen.getByText(/demo business-data APIs are not available/i)).toBeVisible()
-    expect(screen.getByText(/Student CRUD endpoints are not implemented/i)).toBeVisible()
+    expect(screen.getByText(/Student management is unavailable in demo mode/i)).toBeVisible()
   })
 
   it('does not expose member administration in demo settings', async () => {

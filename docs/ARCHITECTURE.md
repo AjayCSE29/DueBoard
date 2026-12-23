@@ -1,7 +1,7 @@
 # DueBoard — Architecture
 
-**Version:** 0.5 (Phase 4A)
-**Status:** Phase 3 shell/demo mode remains in progress and isolated. Phase 4A adds the workspace-scoped student management domain and API: list/search/status filters, bounded pagination, get, create, partial update, archive and restore, capability authorization, RLS-backed access, and same-transaction audit events. Fee structures, obligations, payments, reconciliation, reports, AI, and the frontend Students screen remain later milestones. See [`ROADMAP.md`](ROADMAP.md).
+**Version:** 0.6 (Phase 4B)
+**Status:** Phase 3 shell/demo mode remains in progress and isolated. Phase 4A adds the workspace-scoped student management domain and API; Phase 4B integrates the Students screen with that API through the existing shell, React Query, Zod contracts, role-aware controls, dialogs and toast patterns. Fee structures, obligations, payments, reconciliation, reports and AI remain later milestones. See [`ROADMAP.md`](ROADMAP.md).
 
 ## 1. Principles
 
@@ -275,7 +275,7 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 
 ## 5. Frontend architecture
 
-### 5.0 Implemented foundation (Phase 3)
+### 5.0 Implemented foundation (Phase 3–4B)
 
 - React 19 + Vite + strict TypeScript single-page app. React Router 7 handles `/sign-in`, `/overview`, `/students`, `/fee-ledger`, `/reconciliation`, `/reminders`, `/reports`, `/settings`, `/` redirect and not-found routes.
 - Desktop shell: sidebar with workspace selector, exact seven destinations, account menu. Mobile shell: top workspace selector, four bottom destinations, and an accessible More dialog containing Fee Ledger, Reminders, Reports, Settings and account/sign-out.
@@ -286,14 +286,16 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 - Role-aware settings use the real Phase 2 endpoints: owner-only add/update/remove; owner/admin member-list visibility; tutor/viewer restricted. The add-member form states that it requires an existing user UUID and does not send invitations.
 - Shared components: buttons, inputs, selects, labels, fields, tables, status badges, dialogs, toasts, skeletons, empty/error/pending states, page headers, workspace selector.
 - `src/lib/money.ts` remains the only paise formatter. Status labels remain textual, not color-only.
-- Overview shows live workspace identity only; no financial totals. Student, fee ledger, reconciliation, reminders and reports are backend-pending shells.
+- Overview shows live workspace identity only; no financial totals. Fee ledger, reconciliation, reminders and reports remain backend-pending shells. Students is now connected to the real workspace-scoped API.
 - The seeded demo workspace is intentionally not exposed to normal membership. Phase 3C adds a separate frontend demo mode only when both the frontend visibility hint and the backend demo are enabled; otherwise the sign-in screen states that demo entry is disabled.
-- Playwright verifies shell/navigation/workspace/role flows at 360, 390 and desktop, including overflow checks, More dialog, keyboard focus/Escape, sign-in, workspace creation and selection. Evidence: `docs/evidence/phase3/`.
+- Phase 4B adds `features/students/` contracts and React Query hooks for list/search/status/pagination, detail, create, partial update, archive and restore. Query keys include workspace and filter state, mutations invalidate only the current workspace's lists, and the page consumes the existing `useWorkspace`/`useAuth` contexts. Viewer roles are read-only; owner/admin/tutor controls call the real API.
+- Student UI uses search-on-submit (no per-keystroke requests), bounded page size 25, active/archived/all filters, explicit loading/empty/error/retry states, profile/details/edit/archive-confirmation/restore flows, and no invented financial data. Demo mode renders an honest unavailable notice and issues no student API requests.
+- Playwright verifies shell/navigation/workspace/role and student flows at 360, 390 and desktop, including overflow checks, dialogs, keyboard Escape, real request parameters and workspace isolation. Evidence: `docs/evidence/phase3/` and `docs/evidence/phase4b/`.
 
 ### 5.1 Remaining frontend work
 
-- Wire product screens to real endpoints as they are implemented.
-- Add a safe backend demo authorization boundary before enabling demo entry.
+- Wire fee ledger, reconciliation, reminders and reports to real endpoints as they are implemented.
+- Complete demo security review and later-phase cleanup/business-data work before enabling public demo entry.
 - Add workspace settings editing when an update endpoint exists.
 - Add route-level code splitting if the >500 kB bundle warning becomes a measured problem.
 - Run live Supabase browser auth verification when project credentials exist.

@@ -30,7 +30,8 @@ test.describe('authenticated application shell', () => {
 
     await desktopNav.getByRole('link', { name: 'Students' }).click()
     await expect(page.getByRole('heading', { name: 'Students', exact: true })).toBeVisible()
-    await expect(page.getByText('Student CRUD endpoints are not implemented')).toBeVisible()
+    await expect(page.getByText('Aarav Sharma')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Add student' })).toBeVisible()
     await expectNoHorizontalOverflow(page)
     await page.screenshot({ path: `${EVIDENCE}/desktop-students.png`, fullPage: true })
   })
