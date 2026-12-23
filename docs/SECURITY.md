@@ -204,7 +204,7 @@ Phase 2 authorization review added explicit tests for owner-only membership writ
 - PQC audit checkpoints are a Phase 10 experiment and do not make the application “quantum-safe.”
 - Backup/restore and retention policies must be implemented and tested before real production data.
 - `anon`/`authenticated` revocation is conditional on those roles existing; local verification had no such roles.
-- Public demo entry is not implemented. The seeded demo workspace is hidden from the app role and the frontend does not bypass RLS; a dedicated demo authorization boundary is required before enabling it.
+- Public demo entry is not implemented. The seeded demo workspace is hidden from the app role and the frontend does not bypass RLS. [ADR 0019](DECISIONS/0019-demo-authorization-boundary.md) proposes a per-session, server-issued demo boundary, but it is unimplemented pending Phase 5/7 financial APIs and security review.
 - Playwright browser tests use a test-only Supabase-compatible session and intercepted API because no live Supabase project exists. This is not a production bypass and does not verify live token issuance.
 
 Do not claim a control exists until it is implemented and its test is observed passing.

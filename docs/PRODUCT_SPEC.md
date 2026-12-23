@@ -63,6 +63,8 @@ Roles are enforced server-side from membership records, not from the client. Adm
 
 ### Journey A — Demo
 
+**Phase 3 status: blocked.** The backend hides the synthetic demo workspace from ordinary tenant access and exposes no safe public demo authorization boundary. The frontend shows an explicit demo-unavailable notice instead of bypassing RLS or fabricating a session. ADR 0019 proposes a per-session, server-issued demo boundary; it is **not implemented**, and the full confirmation/receipt journey depends on Phase 5/7 APIs. This acceptance criterion is not complete.
+
 1. Visitor opens the app and selects **Try demo workspace**.
 2. A synthetic workspace loads with clearly labelled fictional students, obligations, and statement rows.
 3. A banner states that all data is fictional and resettable.

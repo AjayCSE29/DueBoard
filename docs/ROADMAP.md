@@ -1,6 +1,6 @@
 # DueBoard — Roadmap
 
-**Version:** 0.4
+**Version:** 0.5
 **Last updated:** 23 December 2026
 **Rule:** Status changes only after the acceptance criteria are met by working code and observed checks. A feature is not “done” because it is planned or scaffolded.
 
@@ -137,7 +137,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 ## Phase 3 — Frontend
 
-**Status:** In progress — shell, authentication, routes, workspace selection/creation, role-aware settings/membership, shared design system, and browser verification are complete. Public demo entry is blocked by the missing safe backend demo boundary. Financial screens are honest backend-pending shells. The phase is not marked complete because acceptance criterion 6 cannot be met without a real demo path.
+**Status:** In progress — shell, authentication, routes, workspace selection/creation, role-aware settings/membership, shared design system, and browser verification are complete. Public demo entry remains blocked. ADR 0019 proposes a secure demo authorization boundary, but it is unimplemented and the full confirmation/receipt journey depends on Phase 5/7 APIs. The phase is not marked complete.
 **Goal:** The design system and navigable application shell, wired to real endpoints as they land.
 
 ### Work completed
@@ -153,7 +153,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 ### Work not completed / blocked
 
-- Public demo entry: the backend seed is hidden by RLS and has no safe public demo authorization API. No bypass or fake demo data path was created. The sign-in screen states the limitation.
+- Public demo entry: the backend seed is hidden by RLS and has no safe public demo authorization API. No bypass or fake demo data path was created. The sign-in screen states the limitation. A proposed boundary is documented in ADR 0019; it is **not implemented** and requires Phase 5/7 financial APIs for the full confirmation/receipt journey.
 - Financial Overview totals, students, fee ledger, reconciliation, reminders and reports: backend APIs do not exist yet.
 - Workspace settings editing: no update endpoint exists.
 - Live Supabase sign-in/browser verification: no project credentials exist; Playwright uses a test-only session and intercepted API.
@@ -165,7 +165,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 3. Money and status formatting are centralized and tested. **Met.**
 4. Loading, empty, error, and pending states exist; success states are limited to real workspace/member data. **Met for available data.**
 5. Primary flows are keyboard operable with focus/visible focus and dialog Escape. **Met (basic Playwright + component tests).**
-6. Demo is unmistakably labelled synthetic and works end to end. **Not met — demo entry blocked by missing backend boundary.**
+6. Demo is unmistakably labelled synthetic and works end to end. **Not met — ADR 0019 proposes a demo session boundary, but it is unimplemented and the backend confirmation/receipt APIs are still missing.**
 7. Visual direction follows `AGENTS.md`; no gradients/glassmorphism/generic AI dashboard styling. **Implemented and captured in screenshots; no formal human visual sign-off.**
 8. Screens are exercised in a real browser. **Met (12 Playwright tests).**
 
@@ -352,6 +352,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 | Railway project (API + worker) | Phase 9 | Not linked |
 | Token Factory API key + model | Phase 6 | Key present in local agent config; **must be moved to server secret store, never committed** |
 | Demo seed data | Phase 2 | Created deterministically (`demo.v1`); hidden from ordinary app access |
+| Demo authorization boundary | Phase 5/7 integrated follow-up | ADR 0019 proposed; not implemented, no live Supabase project required |
 
 ## Open uncertainties
 
