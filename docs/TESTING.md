@@ -199,7 +199,7 @@ A change is mergeable only when:
 | Backend foundation | Complete locally | Ruff format/lint, strict mypy (14 files), pytest (17) |
 | PostgreSQL roles | Complete locally | `dueboard_app` and `dueboard_migrator` have `rolbypassrls = false` |
 | Alembic baseline | Complete locally | `0001_baseline` upgrade → downgrade base → upgrade |
-| CI | Complete | Frontend and backend jobs passed: [run 51291841368](https://github.com/AjayCSE29/DueBoard/actions/runs/51291841368) |
+| CI | Complete | Frontend and backend jobs passed: [run 51292173523](https://github.com/AjayCSE29/DueBoard/actions/runs/51292173523) |
 | Database/RLS tests | Deferred to Phase 2 | — |
 | Financial invariants | Deferred to Phases 4–8 | — |
 | E2E | Deferred to Phase 5/8 | — |
@@ -233,6 +233,6 @@ PostgreSQL 16.16 was started with Podman using the committed image/init configur
 
 Known test warning: Starlette's `TestClient` emits a deprecation warning about `httpx` versus `httpx2`. It is third-party and does not fail the suite; HTTPX remains the configured client library for Phase 1.
 
-CI: both the push and pull-request runs passed (frontend 27s, backend 35s). The workflow was updated to current action major versions after the first green run; the final branch run is the merge gate.
+CI: both the push and pull-request runs passed with current action majors (frontend 14s, backend 37s). The PR check is the merge gate.
 
 Update this table and the CI row only with observed command output or CI run links.

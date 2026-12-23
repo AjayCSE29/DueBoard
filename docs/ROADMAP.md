@@ -90,7 +90,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 - PostgreSQL 16.16 started with the committed roles/init configuration; app and migrator roles connected; app role is `NOBYPASSRLS`.
 - Alembic `0001_baseline` upgrade, downgrade to base, and re-upgrade succeeded.
 - `/health/live` passed without a database; `/health/ready` returned 200 with PostgreSQL and 503 when configured to an unreachable database, with no credential leakage.
-- CI passed on the `phase-1/engineering-foundation` branch and pull request: [run 51291841368](https://github.com/AjayCSE29/DueBoard/actions/runs/51291841368). The workflow was subsequently updated to current action majors; the final branch run must remain green before merge.
+- CI passed on the `phase-1/engineering-foundation` push and pull request with current action majors: [run 51292173523](https://github.com/AjayCSE29/DueBoard/actions/runs/51292173523).
 
 ## Phase 2 — Database and identity
 
