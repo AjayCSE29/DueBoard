@@ -1,7 +1,7 @@
 # DueBoard — Architecture
 
-**Version:** 1.0 (Phase 4G)
-**Status:** Phase 3 shell/demo mode remains in progress and isolated. Phase 4A adds the workspace-scoped student management domain and API; Phase 4B integrates the Students screen with that API through the existing shell, React Query, Zod contracts, role-aware controls, dialogs and toast patterns; Phase 4C adds the workspace-scoped recurring fee-structure management API; Phase 4D records the accepted period contract; Phase 4E adds user-triggered current-plus-next obligation materialization with overlap and reactivation safeguards; Phase 4F adds read-only obligation list/detail APIs over the PostgreSQL settlement view and hardens activation timestamp/partial-period reporting; Phase 4G adds explicit obligation waiver/cancellation with row locking, allocation restrictions, and append-only audit. Payments, allocation reversals, historical backfill, reconciliation, reports and AI remain later milestones. See [`ROADMAP.md`](ROADMAP.md).
+**Version:** 1.1 (Phase 4H)
+**Status:** Phase 3 shell/demo mode remains in progress and isolated. Phase 4A adds the workspace-scoped student management domain and API; Phase 4B integrates the Students screen with that API through the existing shell, React Query, Zod contracts, role-aware controls, dialogs and toast patterns; Phase 4C adds the workspace-scoped recurring fee-structure management API; Phase 4D records the accepted period contract; Phase 4E adds user-triggered current-plus-next obligation materialization with overlap and reactivation safeguards; Phase 4F adds read-only obligation list/detail APIs over the PostgreSQL settlement view and hardens activation timestamp/partial-period reporting; Phase 4G adds explicit obligation waiver/cancellation with row locking, allocation restrictions, and append-only audit; Phase 4H adds idempotent manual payment recording with obligation locking, audit, and outbox. Allocation reversals, statement imports, historical backfill, reconciliation, reports and AI remain later milestones. See [`ROADMAP.md`](ROADMAP.md).
 
 ## 1. Principles
 
@@ -65,6 +65,7 @@ DueBoard/
         v1/students.py workspace-scoped student management
         v1/fee_structures.py workspace-scoped recurring fee structures and materialization
         v1/fee_obligations.py obligation ledger reads plus waiver/cancel lifecycle
+        v1/payments.py     idempotent manual payment recording
       auth/
         jwt.py         JWKS verification, cache, key rotation
         dependencies.py bearer/current-user dependencies
@@ -87,12 +88,12 @@ DueBoard/
         fees/          fee-structure and obligation models, period calculator, materialization, ledger queries, lifecycle transitions
         imports/       statement imports and imported transactions
         reconciliation/ candidates
-        payments/      allocations and receipts
+        payments/      allocations, receipts, and manual payment service
         notifications/ reminders and reminder obligations
         audit/         append-only event model + helper
         outbox/        outbox model + helper
         ai/            agent-run metadata model
-        idempotency/   idempotency key model
+        idempotency/   idempotency key model and workspace-scoped helpers
       main.py          create_app and Uvicorn entry point
     tests/
   compose.yaml         PostgreSQL 16 with migration/app roles
@@ -160,7 +161,7 @@ Rules:
 - `domain/students/` implements the workspace-scoped student service: filtered/paginated listing, get, create, partial update, archive and restore. Mutations require `MANAGE_STUDENTS`; reads require `VIEW_WORKSPACE`. Every successful mutation appends an audit event in the same transaction with field-name metadata only. Archive/restore lock the student row with `SELECT ... FOR UPDATE` before checking lifecycle state, so concurrent duplicates serialize to one transition and one audit event. Pagination rejects offsets outside PostgreSQL's representable range.
 - Migration `0002_identity_schema` creates all 16 tables, composite workspace foreign keys, the derived settlement view, RLS on every table, append-only audit permissions, and explicit app-role grants.
 - Migration `0004_demo_authorization` adds the ADR 0019 database boundary: immutable `demo.v1` template, demo session/rate tables, four dedicated roles, fixed-search-path `SECURITY DEFINER` functions, demo-only RLS policies, and explicit grants. Migration `0005_demo_session_hardening` adds database-enforced rate ceilings and removes caller-supplied cleanup time. Phase 3B adds the demo session API and a bounded cleanup CLI; Phase 3C adds the isolated frontend demo mode. `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` default to false, so no demo path is exposed in normal configuration.
-- Phase 4A adds the student management API. Phase 4C adds the recurring fee-structure management API: filtered/paginated listing, get, create, partial update, activate and deactivate. Phase 4E adds `POST /api/v1/workspaces/{id}/fee-structures/{fee_structure_id}/materialize`, which generates eligible current-plus-next obligations. Phase 4F adds read-only `GET /api/v1/workspaces/{id}/fee-obligations` and `GET /{obligation_id}` over `fee_obligation_balances` plus student name/status. Phase 4G adds `POST /fee-obligations/{obligation_id}/waive` and `/cancel`, with reason validation, obligation-row locking, posted-allocation restrictions, and same-transaction audit. Payments, imports, reconciliation, receipts, reminders, reports and AI APIs do not exist yet.
+- Phase 4A adds the student management API. Phase 4C adds the recurring fee-structure management API: filtered/paginated listing, get, create, partial update, activate and deactivate. Phase 4E adds `POST /api/v1/workspaces/{id}/fee-structures/{fee_structure_id}/materialize`, which generates eligible current-plus-next obligations. Phase 4F adds read-only `GET /api/v1/workspaces/{id}/fee-obligations` and `GET /{obligation_id}` over `fee_obligation_balances` plus student name/status. Phase 4G adds `POST /fee-obligations/{obligation_id}/waive` and `/cancel`, with reason validation, obligation-row locking, posted-allocation restrictions, and same-transaction audit. Phase 4H adds `POST /api/v1/workspaces/{id}/payments/manual`, creating one manual transaction and one posted allocation under an obligation lock, idempotency, audit, and outbox. Statement imports, reconciliation, receipts, reminders, reports and AI APIs do not exist yet.
 - `domain/fees/` separates the recurring template (`fee_structures`) from individual obligations (`fee_obligations`). Fee-structure mutations require `MANAGE_FEES`, lock the row before update/transition, validate the resulting complete structure, and append exactly one same-transaction audit event per real change. Materialization locks the same parent row, uses a pure `calendar-v1` period calculator, derives the workspace-local current date, skips partial/inactive/custom structures, applies the latest `fee_structure.activated` audit timestamp as the reactivation boundary, reports exact-existing and non-identical overlapping periods without modification, inserts only new periods with database conflict handling, snapshots integer paise, and audits only inserted obligations. Existing obligations are never rewritten or revived; settlement remains derived. `custom` remains an explicitly managed recurrence placeholder.
 
 ### 4.1 Layers
@@ -282,18 +283,21 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 
 **Payment allocation:** created only from a confirmed candidate or an explicit manual payment entry. Both paths go through the same payments service, transaction, audit, and outbox rules. A transaction can be allocated at most once (unique constraint). Reversal is a new record/state, not deletion. Manual entries carry `origin = manual` and are never presented as bank evidence.
 
+**Manual payment:** `POST /payments/manual` requires `MANAGE_FEES` and an `Idempotency-Key`. The service acquires a workspace/key advisory lock, replays or conflicts an existing idempotency record, locks the obligation row, reads `outstanding_paise` from `fee_obligation_balances`, rejects non-active/fully-paid/over-allocations, then inserts one manual `ImportedTransaction` and one posted `PaymentAllocation` with the full amount, DB `clock_timestamp()` confirmation, and the allocation idempotency key. One audit and one outbox event commit in the same transaction; audit/outbox/idempotency failure rolls everything back. No `StatementImport`, bank fingerprint, or settlement column is created; the response identifies `origin = manual` and `allocation_status = posted`.
+
 ### 4.5 Idempotency
 
 - The `idempotency_keys` table and unique allocation constraints exist in Phase 2.
+- Phase 4H manual payments require an `Idempotency-Key` (8–128 chars) scoped to the workspace, written in the same transaction as the payment. A workspace/key advisory lock serializes same-key requests; same endpoint/hash replays the stored response, changed payload/endpoint returns 409, and expired rows are never recycled into a new financial event.
 - Confirm/reject endpoints arrive in Phase 5 and will require an `Idempotency-Key` scoped to the workspace, written in the same transaction as the mutation.
-- Database uniqueness on allocation per transaction is the final guard.
+- Database uniqueness on allocation per transaction and the partial unique `(workspace_id, idempotency_key)` allocation index are final guards.
 - Materialization uses the structured partial unique index on `(workspace_id, student_id, fee_structure_id, period_start, period_end)` plus `ON CONFLICT DO NOTHING`; the fee-structure row lock serializes edits and materialization for the same template.
 - Import commit will use an import ID plus terminal status to prevent double commit.
 
 ### 4.6 Background worker and outbox (Phase 7 target)
 
 - Phase 2 implements the `outbox_events` table and a transaction-joining insertion helper only. No event is published or processed.
-- Domain transactions will append `outbox_events` in the same commit as the state change.
+- Domain transactions append `outbox_events` in the same commit as the state change; Phase 4H manual payments enqueue one `payment.manual_recorded` event atomically with the transaction, allocation, audit, and idempotency response.
 - A separate Railway worker will poll with `FOR UPDATE SKIP LOCKED`, process idempotently, mark published, and record failures/attempts.
 - No Kafka or Valkey in the MVP. The outbox table is the queue.
 - Receipt issuance may be synchronous or worker-driven, but is always derived from a confirmed allocation and is idempotent.

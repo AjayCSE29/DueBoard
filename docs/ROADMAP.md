@@ -1,6 +1,6 @@
 # DueBoard — Roadmap
 
-**Version:** 0.9
+**Version:** 1.0
 **Last updated:** 23 December 2026
 **Rule:** Status changes only after the acceptance criteria are met by working code and observed checks. A feature is not “done” because it is planned or scaffolded.
 
@@ -12,7 +12,7 @@
 | 1 | Engineering foundation | **Complete** | Phase 0 |
 | 2 | Database and identity | **Complete** — live Supabase verification still unverified | Phase 1 |
 | 3 | Frontend | In progress — shell/auth/routes/workspace flows verified; demo blocked; financial APIs pending | Phase 1, Phase 2 API |
-| 4 | Core financial operations | In progress — students, fee structures, materialization, obligation ledger, and waiver/cancel lifecycle implemented; payments/backfill pending | Phase 2, Phase 3 shell |
+| 4 | Core financial operations | In progress — students, fee structures, materialization, obligation ledger, lifecycle actions, and manual payments implemented; allocation reversals/backfill pending | Phase 2, Phase 3 shell |
 | 5 | Reconciliation | Not started | Phase 4 |
 | 6 | AI | Not started | Phase 5, provider credentials |
 | 7 | Notifications and reports | Not started | Phase 4, Phase 5 |
@@ -198,7 +198,7 @@ A Phase 3 authorization/access implementation must not be described as a complet
 
 ## Phase 4 — Core financial operations
 
-**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API; Phase 4B integrates the Students screen with the real API; Phase 4C implements the workspace-scoped recurring fee-structure management API. Phase 4D records the approved fee-obligation period semantics and materialization contract in ADR 0020. Phase 4E implements user-triggered materialization of the current and next complete calendar periods, with an overlap safeguard and audit-derived reactivation boundary. Phase 4F adds read-only obligation list/detail APIs backed by the PostgreSQL settlement view, hardens activation timestamp ordering, and reports partial-period skip reasons. Phase 4G adds explicit human waiver/cancellation transitions with reason validation, row locking, allocation restrictions, and append-only audit. Historical backfill, payments, totals, reports and the remaining frontend financial workflows remain pending. The phase is not complete.
+**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API; Phase 4B integrates the Students screen with the real API; Phase 4C implements the workspace-scoped recurring fee-structure management API. Phase 4D records the approved fee-obligation period semantics and materialization contract in ADR 0020. Phase 4E implements user-triggered materialization of the current and next complete calendar periods, with an overlap safeguard and audit-derived reactivation boundary. Phase 4F adds read-only obligation list/detail APIs backed by the PostgreSQL settlement view, hardens activation timestamp ordering, and reports partial-period skip reasons. Phase 4G adds explicit human waiver/cancellation transitions with reason validation, row locking, allocation restrictions, and append-only audit. Phase 4H adds idempotent manual payment recording with one manual transaction, one posted allocation, row-locked over-allocation checks, audit, and outbox. Allocation reversals, statement imports, historical backfill, totals, reports and the remaining frontend financial workflows remain pending. The phase is not complete.
 
 **Goal:** Students, fees, obligations, payments, balances, and audit — correct and tested.
 
@@ -211,20 +211,20 @@ A Phase 3 authorization/access implementation must not be described as a complet
 - **Phase 4E implemented:** User-triggered `POST /api/v1/workspaces/{workspace_id}/fee-structures/{fee_structure_id}/materialize` generates the current and next complete calendar periods for monthly/quarterly structures using the authorized workspace timezone. It acquires a parent fee-structure row lock, skips inactive/custom structures, applies an audit-derived reactivation boundary, reports exact-existing and non-identical overlapping periods without modifying them, copies the current amount into new obligations, uses database-enforced idempotency, and writes one same-transaction audit event per inserted obligation. No historical backfill, worker, scheduler, lifecycle mutation, payment, or frontend work is included.
 - **Phase 4F implemented:** Read-only `GET /api/v1/workspaces/{workspace_id}/fee-obligations` and `GET /{obligation_id}` return lifecycle and PostgreSQL-derived settlement values from `fee_obligation_balances`, joined to student name/status. Filters cover student, lifecycle, settlement, due-date range, and student status; pagination is bounded and stable. Materialization now orders activation events by audit sequence, records new activation timestamps with PostgreSQL `clock_timestamp()` after the row lock, and reports partial first/last periods with explicit reasons.
 - **Phase 4G implemented:** `POST /api/v1/workspaces/{workspace_id}/fee-obligations/{obligation_id}/waive` and `/cancel` implement `active → waived` and `active → cancelled` as explicit human decisions. Both require a trimmed reason (max 1000), `MANAGE_FEES`, a row lock, and same-transaction audit. Waiver persists `waived_reason`; cancellation preserves its reason in audit. Fully paid obligations cannot be waived, posted allocations block cancellation, reversed allocations do not, and terminal-state opposites return 409. Existing allocations and PostgreSQL-derived settlement values are never modified by these endpoints.
-- Manual payment recording path with `origin = manual`, producing the same allocation/audit/outbox semantics as a confirmed statement match and never labelled as bank-verified.
+- **Phase 4H implemented:** `POST /api/v1/workspaces/{workspace_id}/payments/manual` records one manual `ImportedTransaction` (`origin = manual`) and one posted `PaymentAllocation` against one obligation. It requires `MANAGE_FEES`, strict integer paise, ISO date, optional bounded reference, and an `Idempotency-Key`. The obligation row is locked before reading `fee_obligation_balances`; waived/cancelled/fully paid obligations and over-allocations are rejected. Idempotent replay returns the stored response; same-key changed bodies/endpoints conflict; the idempotency record, transaction, allocation, audit, and outbox commit atomically. Manual records are never presented as bank-verified.
 - Derived outstanding/paid/overdue calculations and reporting queries.
 - Audit event listing and filtering.
 - Frontend screens for the remaining fee/payment/reconciliation workflows.
 
 ### Acceptance criteria
 
-1. Boundary tests for 0, 1 paise, exact balance, partial, over-allocation, negative, and large values pass. **Met for Phase 4C fee-structure amount validation and Phase 4E materialization amount snapshots; allocation boundaries remain pending.**
-2. Obligation status is derived from posted allocations; no client can set it directly. **Met: Phase 4E writes only lifecycle `active`; Phase 4F reads settlement exclusively from `fee_obligation_balances`.**
-3. Every financial mutation appends an audit event in the same transaction. **Met for Phase 4E materialization inserts and Phase 4G waiver/cancellation transitions.**
+1. Boundary tests for 0, 1 paise, exact balance, partial, over-allocation, negative, and large values pass. **Met for Phase 4C fee-structure validation, Phase 4E materialization snapshots, and Phase 4H manual-payment allocation boundaries.**
+2. Obligation status is derived from posted allocations; no client can set it directly. **Met: Phase 4E writes only lifecycle `active`; Phase 4F reads settlement from `fee_obligation_balances`; Phase 4H posts allocations without client-supplied settlement state.**
+3. Every financial mutation appends an audit event in the same transaction. **Met for Phase 4E materialization, Phase 4G waiver/cancellation, and Phase 4H manual payments (plus same-transaction outbox).**
 4. Waiver/cancel/reversal append history; nothing is silently rewritten. **Met for Phase 4G waiver/cancel transitions; allocation reversals remain pending.**
-5. Cross-workspace access is denied with tests. **Met for Phase 4A student routes, Phase 4C fee-structure routes, Phase 4E materialization, Phase 4F obligation reads, and Phase 4G lifecycle actions.**
+5. Cross-workspace access is denied with tests. **Met for Phase 4A student routes, Phase 4C fee-structure routes, Phase 4E materialization, Phase 4F obligation reads, Phase 4G lifecycle actions, and Phase 4H manual payments.**
 6. UI totals match server-derived values on seeded data. **Not met; no financial totals UI exists yet. Student management is integrated but exposes no totals.**
-7. No floats appear in storage, schemas, or authoritative arithmetic. **Met for Phase 4C fee-structure validation and Phase 4E materialization, which copies integer paise without arithmetic.**
+7. No floats appear in storage, schemas, or authoritative arithmetic. **Met for Phase 4C fee-structure validation, Phase 4E materialization snapshots, and Phase 4H manual payments.**
 
 ### Phase 4A evidence
 
@@ -298,6 +298,17 @@ A Phase 3 authorization/access implementation must not be described as a complet
 - Audit events are `fee_obligation.waived`/`fee_obligation.cancelled` with actor, workspace/entity identity, before/after lifecycle state, and reason metadata; no student PII is added. Audit failure rolls back the state change.
 - Tests: 35 new PostgreSQL service/API/RLS/concurrency tests (waiver, cancellation, terminal conflicts, idempotency, fully paid, posted/reversed allocations, reason persistence/validation, audit rollback, concurrent same/opposite actions, all roles, tenant isolation, `dueboard_app` RLS/`NOBYPASSRLS`). Total backend suite: 436.
 - No migration was added; the existing obligations table, checks, view, indexes, and grants are used unchanged.
+
+### Phase 4H evidence
+
+- `POST /api/v1/workspaces/{workspace_id}/payments/manual` requires `MANAGE_FEES`; owner/admin/tutor may record, viewer receives 403, and unauthenticated/demo-token requests are rejected.
+- Strict body validation covers UUID, positive BIGINT paise (no floats/booleans), ISO date, optional trimmed reference (max 200), and unknown/protected fields. An `Idempotency-Key` header is required and bounded to 8–128 characters.
+- The service locks the obligation row with workspace ID in the query, reads `outstanding_paise` from `fee_obligation_balances`, rejects non-active, fully paid, and over-allocation cases, and creates exactly one manual `ImportedTransaction` plus one posted `PaymentAllocation`. No `StatementImport` or bank fingerprint is fabricated.
+- Idempotency uses the existing `idempotency_keys` model plus a workspace/key advisory transaction lock. Same key/body replays the stored response; changed body/endpoint conflicts; different keys/workspaces remain independent; expired rows are replayed/conflicted, never recycled; idempotency, transaction, allocation, audit, and outbox commit or roll back together.
+- One `payment.manual_recorded` audit event and one matching outbox event are written in the same transaction with IDs, origin, and integer amount only; reference text and student PII are omitted.
+- Concurrent partial payments cannot over-allocate; exact-balance races allow one allocation; manual payment serializes with waiver/cancellation; audit/outbox failure rolls back everything.
+- Tests: 49 new PostgreSQL service/API/RLS/concurrency tests. Total backend suite: 485.
+- No migration was added; existing tables, indexes, constraints, view, and grants are used unchanged.
 
 ## Phase 5 — Reconciliation
 
