@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import func, select, text
@@ -37,6 +38,7 @@ def record_audit_event(
     before_state: dict[str, Any] | None = None,
     after_state: dict[str, Any] | None = None,
     metadata: dict[str, Any] | None = None,
+    created_at: datetime | None = None,
 ) -> AuditEvent:
     """Append an audit event inside the caller's transaction.
 
@@ -88,6 +90,10 @@ def record_audit_event(
         after_state=after_state,
         metadata_json=metadata,
     )
+    if created_at is not None:
+        if created_at.tzinfo is None:
+            raise ValueError("created_at must be timezone-aware.")
+        event.created_at = created_at
     session.add(event)
     session.flush()
     return event

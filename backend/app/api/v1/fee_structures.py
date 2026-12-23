@@ -19,6 +19,7 @@ from app.api.v1.fee_schemas import (
     MaterializationCandidateResponse,
     MaterializationExistingPeriodResponse,
     MaterializationOverlapResponse,
+    MaterializationPartialPeriodResponse,
     MaterializationSkippedReason,
     MaterializationSummaryResponse,
     MaterializedObligationResponse,
@@ -255,6 +256,14 @@ def _materialization_response(
                 ],
             )
             for overlap in result.overlaps
+        ],
+        partial_periods=[
+            MaterializationPartialPeriodResponse(
+                period_start=item.period_start,
+                period_end=item.period_end,
+                reason=item.reason,
+            )
+            for item in result.partial_periods
         ],
         summary=MaterializationSummaryResponse(
             inserted=len(result.inserted),

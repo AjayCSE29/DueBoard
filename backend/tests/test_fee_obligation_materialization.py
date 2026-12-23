@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import FastAPI
@@ -25,6 +26,7 @@ from app.domain.fees.materialization import (
     materialize_fee_obligations,
 )
 from app.domain.fees.models import FeeObligation, FeeStructure
+from app.domain.fees.service import activate_fee_structure, deactivate_fee_structure
 from app.domain.identity.models import Workspace, WorkspaceMember
 from app.domain.students.models import Student
 from tests.integration_helpers import TenantSeed, TwoTenants
@@ -249,6 +251,7 @@ def test_materialize_current_and_next_monthly_is_idempotent(
     assert all(item.amount_paise == 450_000 for item in first.inserted)
     assert first.existing == []
     assert first.overlaps == []
+    assert first.partial_periods == []
 
     obligations = _obligations_for(
         migrator_engine,
@@ -688,6 +691,9 @@ def test_reactivation_boundary_uses_workspace_timezone(
     assert [(item.period_start, item.period_end) for item in result.inserted] == [
         (date(2026, 4, 1), date(2026, 4, 30))
     ]
+    assert [
+        (item.period_start, item.period_end, item.reason) for item in result.partial_periods
+    ] == [(date(2026, 3, 1), date(2026, 3, 31), "partial_start")]
 
 
 def test_audit_failure_rolls_back_all_inserts(
@@ -894,6 +900,7 @@ def test_materialize_endpoint_roles_and_repeat(
     assert len(first_body["inserted_obligations"]) == 2
     assert first_body["existing_periods"] == []
     assert first_body["overlapping_periods"] == []
+    assert first_body["partial_periods"] == []
     assert first_body["summary"] == {"inserted": 2, "existing": 0, "overlapping": 0}
     assert all(item["lifecycle_status"] == "active" for item in first_body["inserted_obligations"])
 
@@ -1167,3 +1174,229 @@ def test_materialization_audit_contains_no_student_pii(
     )
     for sensitive in (phone, email, guardians, notes, "Materialization"):
         assert sensitive not in serialized
+
+
+def test_materialize_reports_partial_start_without_audit(
+    app_engine: Engine,
+    migrator_engine: Engine,
+    seeded_tenants: TwoTenants,
+) -> None:
+    a = seeded_tenants.a
+    structure_id = _create_structure(
+        migrator_engine,
+        workspace_id=a.workspace_id,
+        student_id=a.student_id,
+        start_date=date(2026, 1, 10),
+    )
+    result = _materialize(
+        app_engine,
+        a,
+        structure_id,
+        now=datetime(2026, 1, 15, 12, tzinfo=UTC),
+    )
+    assert [(item.period_start, item.period_end) for item in result.inserted] == [
+        (date(2026, 2, 1), date(2026, 2, 28))
+    ]
+    assert [
+        (item.period_start, item.period_end, item.reason) for item in result.partial_periods
+    ] == [(date(2026, 1, 1), date(2026, 1, 31), "partial_start")]
+    assert len(_materialization_audit(migrator_engine, a.workspace_id)) == 1
+
+
+def test_materialize_reports_partial_end_without_audit(
+    app_engine: Engine,
+    migrator_engine: Engine,
+    seeded_tenants: TwoTenants,
+) -> None:
+    a = seeded_tenants.a
+    structure_id = _create_structure(
+        migrator_engine,
+        workspace_id=a.workspace_id,
+        student_id=a.student_id,
+        start_date=date(2025, 12, 1),
+        end_date=date(2026, 3, 15),
+    )
+    result = _materialize(
+        app_engine,
+        a,
+        structure_id,
+        now=datetime(2026, 3, 1, 12, tzinfo=UTC),
+    )
+    assert result.inserted == []
+    assert [
+        (item.period_start, item.period_end, item.reason) for item in result.partial_periods
+    ] == [(date(2026, 3, 1), date(2026, 3, 31), "partial_end")]
+    assert _materialization_audit(migrator_engine, a.workspace_id) == []
+
+
+def test_materialize_reports_partial_start_and_end_without_audit(
+    app_engine: Engine,
+    migrator_engine: Engine,
+    seeded_tenants: TwoTenants,
+) -> None:
+    a = seeded_tenants.a
+    structure_id = _create_structure(
+        migrator_engine,
+        workspace_id=a.workspace_id,
+        student_id=a.student_id,
+        start_date=date(2026, 1, 10),
+        end_date=date(2026, 1, 20),
+    )
+    result = _materialize(
+        app_engine,
+        a,
+        structure_id,
+        now=datetime(2026, 1, 15, 12, tzinfo=UTC),
+    )
+    assert result.inserted == []
+    assert [
+        (item.period_start, item.period_end, item.reason) for item in result.partial_periods
+    ] == [(date(2026, 1, 1), date(2026, 1, 31), "partial_start_and_end")]
+    assert _materialization_audit(migrator_engine, a.workspace_id) == []
+
+
+def test_materialize_endpoint_reports_partial_start(
+    api_app: FastAPI,
+    api_client: TestClient,
+    migrator_engine: Engine,
+    seeded_tenants: TwoTenants,
+) -> None:
+    a = seeded_tenants.a
+    authenticate(api_app, a.user_id)
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    month_start = today.replace(day=1)
+    structure_id = _create_structure(
+        migrator_engine,
+        workspace_id=a.workspace_id,
+        student_id=a.student_id,
+        start_date=month_start.fromordinal(month_start.toordinal() + 1),
+    )
+    response = api_client.post(
+        f"/api/v1/workspaces/{a.workspace_id}/fee-structures/{structure_id}/materialize"
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["partial_periods"]) == 1
+    assert body["partial_periods"][0]["status"] == "partial_period"
+    assert body["partial_periods"][0]["reason"] == "partial_start"
+    assert body["partial_periods"][0]["period_start"] == month_start.isoformat()
+    assert len(body["inserted_obligations"]) == 1
+    assert body["inserted_obligations"][0]["period_start"] > month_start.isoformat()
+
+
+def test_materialize_endpoint_reports_partial_end(
+    api_app: FastAPI,
+    api_client: TestClient,
+    migrator_engine: Engine,
+    seeded_tenants: TwoTenants,
+) -> None:
+    a = seeded_tenants.a
+    authenticate(api_app, a.user_id)
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    month_start = today.replace(day=1)
+    structure_id = _create_structure(
+        migrator_engine,
+        workspace_id=a.workspace_id,
+        student_id=a.student_id,
+        start_date=date(2000, 1, 1),
+        end_date=month_start,
+    )
+    response = api_client.post(
+        f"/api/v1/workspaces/{a.workspace_id}/fee-structures/{structure_id}/materialize"
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["inserted_obligations"] == []
+    assert len(body["partial_periods"]) == 1
+    assert body["partial_periods"][0]["status"] == "partial_period"
+    assert body["partial_periods"][0]["reason"] == "partial_end"
+    assert body["partial_periods"][0]["period_start"] == month_start.isoformat()
+
+
+def test_activation_records_explicit_database_clock_timestamp(
+    app_engine: Engine,
+    migrator_engine: Engine,
+    seeded_tenants: TwoTenants,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    a = seeded_tenants.a
+    structure_id = _create_structure(
+        migrator_engine,
+        workspace_id=a.workspace_id,
+        student_id=a.student_id,
+        start_date=date(2025, 1, 1),
+    )
+    fixed = datetime(2026, 2, 20, 5, tzinfo=UTC)
+    monkeypatch.setattr(
+        "app.domain.fees.service._database_clock_timestamp",
+        lambda _session: fixed,
+    )
+    with Session(app_engine) as session, session.begin():
+        set_user_context(session, a.user_id)
+        set_workspace_context(session, a.workspace_id)
+        deactivate_fee_structure(
+            session,
+            workspace_id=a.workspace_id,
+            actor=AuthenticatedUser(user_id=a.user_id),
+            actor_role="owner",
+            fee_structure_id=structure_id,
+        )
+        activate_fee_structure(
+            session,
+            workspace_id=a.workspace_id,
+            actor=AuthenticatedUser(user_id=a.user_id),
+            actor_role="owner",
+            fee_structure_id=structure_id,
+        )
+    with Session(migrator_engine) as session:
+        event = session.scalar(
+            select(AuditEvent)
+            .where(
+                AuditEvent.workspace_id == a.workspace_id,
+                AuditEvent.entity_type == "fee_structure",
+                AuditEvent.entity_id == structure_id,
+                AuditEvent.action == "fee_structure.activated",
+            )
+            .order_by(AuditEvent.sequence.desc())
+            .limit(1)
+        )
+    assert event is not None
+    assert event.created_at == fixed
+
+
+def test_latest_activation_uses_sequence_not_timestamp(
+    app_engine: Engine,
+    migrator_engine: Engine,
+    seeded_tenants: TwoTenants,
+) -> None:
+    a = seeded_tenants.a
+    structure_id = _create_structure(
+        migrator_engine,
+        workspace_id=a.workspace_id,
+        student_id=a.student_id,
+        start_date=date(2025, 1, 1),
+    )
+    _insert_activation_event(
+        migrator_engine,
+        workspace_id=a.workspace_id,
+        user_id=a.user_id,
+        fee_structure_id=structure_id,
+        created_at=datetime(2026, 2, 20, 5, tzinfo=UTC),
+    )
+    _insert_activation_event(
+        migrator_engine,
+        workspace_id=a.workspace_id,
+        user_id=a.user_id,
+        fee_structure_id=structure_id,
+        created_at=datetime(2026, 1, 20, 5, tzinfo=UTC),
+    )
+    result = _materialize(
+        app_engine,
+        a,
+        structure_id,
+        now=datetime(2026, 2, 25, 12, tzinfo=UTC),
+    )
+    assert [(item.period_start, item.period_end) for item in result.inserted] == [
+        (date(2026, 2, 1), date(2026, 2, 28)),
+        (date(2026, 3, 1), date(2026, 3, 31)),
+    ]

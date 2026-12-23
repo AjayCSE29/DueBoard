@@ -149,6 +149,13 @@ class MaterializationOverlapResponse(BaseModel):
     conflicting_obligations: list[MaterializationExistingPeriodResponse]
 
 
+class MaterializationPartialPeriodResponse(BaseModel):
+    status: Literal["partial_period"] = "partial_period"
+    period_start: date
+    period_end: date
+    reason: Literal["partial_start", "partial_end", "partial_start_and_end"]
+
+
 class MaterializationSummaryResponse(BaseModel):
     inserted: int
     existing: int
@@ -163,4 +170,5 @@ class FeeObligationMaterializationResponse(BaseModel):
     inserted_obligations: list[MaterializedObligationResponse]
     existing_periods: list[MaterializationExistingPeriodResponse]
     overlapping_periods: list[MaterializationOverlapResponse]
+    partial_periods: list[MaterializationPartialPeriodResponse]
     summary: MaterializationSummaryResponse

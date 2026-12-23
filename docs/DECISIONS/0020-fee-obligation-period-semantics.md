@@ -4,9 +4,10 @@
 - **Date:** 2026-12-23
 - **Approved:** 2026-12-23
 - **Implemented by:** Phase 4E (fee-obligation materialization)
+- **Hardened by:** Phase 4F (audit-sequence activation ordering, `clock_timestamp()` capture, partial-period explanations)
 - **Related:** ADR 0003 (integer paise), ADR 0007 (idempotent financial mutation), ADR 0013 (lifecycle vs derived settlement), ADR 0014 (RLS), ADR 0016 (composite workspace foreign keys), Phase 4C (fee-structure management API)
 - **Decision owners:** Product owner + engineering
-- **Scope:** Approved billing policy and materialization contract. Phase 4E implements automatic current-plus-next materialization, the overlap safeguard, and the reactivation boundary. Historical backfill, obligation lifecycle mutations, payments, and frontend work remain out of scope.
+- **Scope:** Approved billing policy and materialization contract. Phase 4E implements automatic current-plus-next materialization, the overlap safeguard, and the reactivation boundary. Phase 4F hardens activation timestamp ordering and adds partial-period explanations plus read-only ledger queries governed by the same settlement contract. Historical backfill, obligation lifecycle mutations, payments, and frontend work remain out of scope.
 
 ## 1. Summary
 
@@ -154,7 +155,8 @@ Every future operation that creates structured obligations for a fee structure m
 
 No activation-history table or timestamp column is added in Phase 4E. The existing append-only audit history supplies the boundary:
 
-- While the structure is active, find the latest `fee_structure.activated` audit event for that workspace and structure.
+- While the structure is active, find the latest `fee_structure.activated` audit event for that workspace and structure, ordered by the append-only audit `sequence` (not by `created_at`).
+- New activation events capture PostgreSQL `clock_timestamp()` after the fee-structure row lock, so a transaction that waited across a local date boundary records the actual activation event time rather than the transaction-start `now()`.
 - Convert the event's `created_at` timestamp into the workspace timezone.
 - The resulting local calendar date is the reactivation boundary.
 - Automatic generation considers only complete periods whose `period_start` is on or after that boundary.
@@ -652,6 +654,7 @@ The service returns a structured result:
 
 - inserted obligation IDs and safe period/amount details;
 - skipped reason (`inactive` or `custom`);
+- partial periods with their candidate start/end dates and a `partial_start`, `partial_end`, or `partial_start_and_end` reason;
 - existing exact period keys;
 - conflicting existing periods for overlaps;
 - summary counts;
@@ -685,7 +688,7 @@ Transaction shape:
 3. Re-check `is_active` and cadence from the locked row; composite workspace/student and workspace/structure foreign keys preserve the relationships.
 4. Compute candidate periods from the locked snapshot.
 5. Insert eligible obligations in one bounded batch with conflict handling.
-6. Append audit events for actually inserted rows.
+6. Append audit events for actually inserted rows. For a `fee_structure.activated` transition, use the database `clock_timestamp()` captured after the row lock as the audit event timestamp; order activation history by audit `sequence`.
 7. Commit once.
 
 If audit insertion fails, the entire transaction rolls back. If the batch is too large, the implementation must define a bounded batch size and preserve idempotency across batches; it must not silently leave a request half-applied without reporting it.
@@ -765,8 +768,8 @@ No worker, queue, scheduler, Kafka, Valkey, or new service is introduced here. A
 - `end_date = null`.
 - `end_date = start_date` when both fall inside a full period, and when they do not.
 - No gaps or overlaps in a generated sequence.
-- Partial periods skipped under the approved policy.
-- Custom cadence returns no periods.
+- Partial periods skipped under the approved policy, with explicit `partial_start`, `partial_end`, and combined reasons.
+- Custom cadence returns no periods and no partial explanations.
 - Workspace-timezone `as_of_date` behavior around midnight/UTC boundaries.
 
 ### 10.2 Integration tests against PostgreSQL
@@ -775,6 +778,8 @@ No worker, queue, scheduler, Kafka, Valkey, or new service is introduced here. A
 - Rerun the same request: zero inserts, zero new audit events.
 - Two independent concurrent transactions: one insert set, one audit set, no duplicate rows.
 - Concurrent materialization and fee-structure edit: deterministic snapshot and no rewritten obligations.
+- Activation ordering uses audit sequence even when `created_at` timestamps disagree.
+- Activation timestamps captured after a row lock across a workspace-local date boundary resolve to the correct local date.
 - Existing waived or cancelled period: not duplicated, not revived.
 - Existing obligation with a different amount: not updated.
 - Inactive structure: no inserts.

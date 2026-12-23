@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import cast
 
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, func, select, text
 from sqlalchemy.orm import Session
 
 from app.auth.types import AuthenticatedUser
@@ -318,6 +318,13 @@ def update_fee_structure(
     return structure
 
 
+def _database_clock_timestamp(session: Session) -> datetime:
+    value = session.scalar(text("SELECT clock_timestamp()"))
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        raise AppError(500, "database_clock_unavailable", "The database clock is unavailable.")
+    return value
+
+
 def _set_active(
     session: Session,
     *,
@@ -342,6 +349,7 @@ def _set_active(
     previous = structure.is_active
     structure.is_active = is_active
     session.flush()
+    activation_created_at = _database_clock_timestamp(session) if is_active else None
     record_audit_event(
         session,
         workspace_id=workspace_id,
@@ -352,6 +360,7 @@ def _set_active(
         entity_id=structure.id,
         before_state={"is_active": previous},
         after_state={"is_active": is_active},
+        created_at=activation_created_at,
     )
     return structure
 

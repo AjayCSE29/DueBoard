@@ -8,6 +8,7 @@ from app.domain.fees.periods import (
     PERIOD_POLICY_VERSION,
     FeePeriod,
     calculate_candidate_periods,
+    calculate_periods,
 )
 
 
@@ -214,3 +215,73 @@ def test_invalid_inputs_raise(
 
 def test_policy_version_is_stable() -> None:
     assert PERIOD_POLICY_VERSION == "calendar-v1"
+
+
+def test_partial_start_is_reported_explicitly() -> None:
+    calculation = calculate_periods(
+        cadence="monthly",
+        start_date=date(2026, 1, 10),
+        end_date=None,
+        due_day=5,
+        as_of_date=date(2026, 1, 15),
+    )
+    assert [(item.period_start, item.period_end) for item in calculation.periods] == [
+        (date(2026, 2, 1), date(2026, 2, 28))
+    ]
+    assert [
+        (item.period_start, item.period_end, item.reason) for item in calculation.partial_periods
+    ] == [(date(2026, 1, 1), date(2026, 1, 31), "partial_start")]
+
+
+def test_partial_end_is_reported_explicitly() -> None:
+    calculation = calculate_periods(
+        cadence="monthly",
+        start_date=date(2025, 12, 1),
+        end_date=date(2026, 3, 15),
+        due_day=5,
+        as_of_date=date(2026, 3, 1),
+    )
+    assert calculation.periods == []
+    assert [
+        (item.period_start, item.period_end, item.reason) for item in calculation.partial_periods
+    ] == [(date(2026, 3, 1), date(2026, 3, 31), "partial_end")]
+
+
+def test_partial_start_and_end_in_same_period_are_reported() -> None:
+    calculation = calculate_periods(
+        cadence="monthly",
+        start_date=date(2026, 1, 10),
+        end_date=date(2026, 1, 20),
+        due_day=5,
+        as_of_date=date(2026, 1, 15),
+    )
+    assert calculation.periods == []
+    assert [
+        (item.period_start, item.period_end, item.reason) for item in calculation.partial_periods
+    ] == [(date(2026, 1, 1), date(2026, 1, 31), "partial_start_and_end")]
+
+
+def test_complete_periods_have_no_partial_explanations() -> None:
+    calculation = calculate_periods(
+        cadence="monthly",
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 3, 31),
+        due_day=5,
+        as_of_date=date(2026, 3, 1),
+    )
+    assert [(item.period_start, item.period_end) for item in calculation.periods] == [
+        (date(2026, 3, 1), date(2026, 3, 31))
+    ]
+    assert calculation.partial_periods == []
+
+
+def test_custom_cadence_has_no_partial_explanations() -> None:
+    calculation = calculate_periods(
+        cadence="custom",
+        start_date=date(2026, 1, 10),
+        end_date=None,
+        due_day=5,
+        as_of_date=date(2026, 1, 15),
+    )
+    assert calculation.periods == []
+    assert calculation.partial_periods == []
