@@ -9,6 +9,7 @@ services:
       POSTGRES_DB: postgres
       DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:-dueboard_dev_migrator}
       DB_APP_PASSWORD: ${DB_APP_PASSWORD:-dueboard_dev_app}
+      DB_CLEANUP_EXECUTOR_PASSWORD: ${DB_CLEANUP_EXECUTOR_PASSWORD:-dueboard_dev_cleanup}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:

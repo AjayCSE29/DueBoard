@@ -137,7 +137,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 ## Phase 3 — Frontend
 
-**Status:** In progress — shell, authentication, routes, workspace selection/creation, role-aware settings/membership, shared design system, and browser verification are complete. Public demo entry remains blocked. ADR 0019 now refines the proposed demo authorization boundary, but it is unimplemented and requires security review. The demo authorization/access part belongs to Phase 3 closeout; the complete reconcile → confirm → receipt journey belongs to Phase 5/7/9. The phase is not marked complete.
+**Status:** In progress — shell, authentication, routes, workspace selection/creation, role-aware settings/membership, shared design system, and browser verification are complete. Phase 3A now implements the ADR 0019 database/role/RLS layer as an implementation candidate. Public demo entry remains blocked: no demo HTTP endpoint, middleware, frontend mode, token storage, cleanup worker, or enablement exists, and ADR 0019 remains Proposed pending security review. The complete reconcile → confirm → receipt journey belongs to Phase 5/7/9. The phase is not marked complete.
 **Goal:** The design system and navigable application shell, wired to real endpoints as they land.
 
 ### Work completed
@@ -150,10 +150,11 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 - Role-aware settings: owner-only member add/update/remove, admin read-only list, tutor/viewer restriction; add-member flow explicitly accepts an existing user UUID.
 - Shared components, dialogs, toasts, skeletons, empty/error/pending states, status badges, responsive table adaptations.
 - 57 Vitest tests and 12 Playwright tests at 360, 390 and desktop. Evidence in `docs/evidence/phase3/`.
+- Phase 3A database candidate: migration `0004_demo_authorization`, immutable `demo.v1` template, session/rate tables, four dedicated roles, fixed-search-path SECURITY DEFINER functions, additive demo RLS, atomic clone/session issuance, and cleanup. 23 adversarial PostgreSQL tests plus migration cycle evidence. Public demo remains disabled.
 
 ### Work not completed / blocked
 
-- Public demo entry: the backend seed is hidden by RLS and has no safe public demo authorization API. No bypass or fake demo data path was created. The sign-in screen states the limitation. ADR 0019 is a refined, unimplemented proposal requiring security review. Demo authorization/isolated access is a Phase 3 closeout item; the full confirmation/receipt journey is owned by Phase 5/7/9.
+- Public demo entry: the database boundary exists, but there is no safe public demo authorization API or frontend mode. No bypass or fake demo data path was created. The sign-in screen still states the limitation. ADR 0019 remains Proposed pending security review. The full confirmation/receipt journey is owned by Phase 5/7/9.
 - Financial Overview totals, students, fee ledger, reconciliation, reminders and reports: backend APIs do not exist yet.
 - Workspace settings editing: no update endpoint exists.
 - Live Supabase sign-in/browser verification: no project credentials exist; Playwright uses a test-only session and intercepted API.
@@ -165,7 +166,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 3. Money and status formatting are centralized and tested. **Met.**
 4. Loading, empty, error, and pending states exist; success states are limited to real workspace/member data. **Met for available data.**
 5. Primary flows are keyboard operable with focus/visible focus and dialog Escape. **Met (basic Playwright + component tests).**
-6a. Demo authorization and isolated synthetic workspace access are implemented, labelled synthetic, and expose no real tenant data. **Not met — ADR 0019 is a proposed design; no implementation.**
+6a. Demo authorization and isolated synthetic workspace access are implemented, labelled synthetic, and expose no real tenant data. **Partially met — database/role/RLS layer implemented and tested; HTTP auth, frontend demo mode, cleanup worker, and public enablement are not implemented. ADR 0019 remains Proposed.**
 6b. The full demo journey (import → reconcile → confirm → balance → receipt) works through real domain services. **Owned by Phase 5/7/9; not a Phase 3 deliverable.**
 7. Visual direction follows `AGENTS.md`; no gradients/glassmorphism/generic AI dashboard styling. **Implemented and captured in screenshots; no formal human visual sign-off.**
 8. Screens are exercised in a real browser. **Met (12 Playwright tests).**
@@ -176,6 +177,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 - No document-level overflow at 360/390/desktop across all routes.
 - The Playwright harness uses a test-only Supabase-compatible session and same-origin intercepted identity API; it does not verify live Supabase issuance.
 - CI passed on the Phase 3 branch and pull request: [run 51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) (push) and [run 51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) (PR). Frontend ran unit/build/Playwright browser tests; backend remained green through `0003`.
+- Phase 3A local evidence: 182 backend tests passed, including 23 adversarial demo database tests; `0004` upgraded, downgraded to `0003`, and re-upgraded with no drift. Fresh PostgreSQL 16 role bootstrap and migrations were also exercised. Branch/PR CI evidence is recorded on the pull request after pushing.
 
 ### Demo phase ownership
 
@@ -366,7 +368,7 @@ A Phase 3 authorization/access implementation must not be described as a complet
 | Railway project (API + worker) | Phase 9 | Not linked |
 | Token Factory API key + model | Phase 6 | Key present in local agent config; **must be moved to server secret store, never committed** |
 | Demo seed data | Phase 2 | Created deterministically (`demo.v1`); hidden from ordinary app access |
-| Demo authorization boundary | Phase 3 closeout + Phase 5/7/9 journey | ADR 0019 refined proposal; security review required; not implemented; no live Supabase project required for demo access |
+| Demo authorization boundary | Phase 3 closeout + Phase 5/7/9 journey | ADR 0019 remains Proposed; Phase 3A database/role/RLS layer implemented and tested; HTTP/frontend/cleanup/public enablement not implemented; no live Supabase project required for demo access |
 
 ## Open uncertainties
 

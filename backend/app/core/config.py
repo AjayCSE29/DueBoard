@@ -31,6 +31,7 @@ class Settings(BaseSettings):
 
     database_url: str | None = None
     migration_database_url: str | None = None
+    demo_cleanup_database_url: str | None = None
     database_connect_timeout_seconds: int = Field(default=3, ge=1, le=30)
 
     supabase_url: str | None = None
@@ -47,7 +48,7 @@ class Settings(BaseSettings):
     )
     request_id_header: str = "X-Request-ID"
 
-    @field_validator("database_url", "migration_database_url")
+    @field_validator("database_url", "migration_database_url", "demo_cleanup_database_url")
     @classmethod
     def validate_postgres_url(cls, value: str | None) -> str | None:
         if value is None:

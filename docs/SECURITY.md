@@ -83,6 +83,18 @@
 - Migrations use `dueboard_migrator`; seed/reset also runs as the maintenance role. The service-role key is not used for request-scoped authorization.
 - Isolation tests use the actual `dueboard_app` role and cover read, insert, update, delete, context reuse, demo hiding, and all tenant tables.
 
+**Demo authorization database boundary (implemented; public demo disabled):**
+
+- Migration `0004_demo_authorization` implements the ADR 0019 database layer. It does **not** enable a demo route, middleware, frontend entry, token storage, cleanup worker, or public session issuance.
+- Roles: `dueboard_demo_session`, `dueboard_demo_provisioner`, and `dueboard_demo_cleanup` are `NOLOGIN`, `NOSUPERUSER`, `NOBYPASSRLS`, `NOINHERIT`, own only fixed functions, and own no tables. `dueboard_demo_cleanup_executor` is a separate `LOGIN` role with only cleanup-function EXECUTE and no table privileges. `dueboard_app` has no demo session/template table grants.
+- `dueboard_migrator` is a `SET`-only, non-inheriting member of each NOLOGIN owner role solely to assign function ownership during migration. `dueboard_app` and the cleanup executor are not members and cannot `SET ROLE` to those owners. No runtime connection uses a superuser or `BYPASSRLS` role.
+- The only clone entrypoint is `app.create_demo_session`; the API cannot execute `app.clone_demo_workspace`. Clone, demo-workspace verification, session insertion, and rate-event insertion share one transaction. Clone or session-insert failure rolls back every record.
+- All demo functions are `SECURITY DEFINER` where they need owner privileges, use `search_path = pg_catalog`, fully qualified objects, typed parameters, and no dynamic SQL. PUBLIC has no EXECUTE. Every function is owned by its intended NOLOGIN role.
+- `demo_sessions` and the other demo tables have RLS enabled. Demo tenant policies require session ID, workspace ID, and stored token hash to match an active, unexpired session whose workspace is actually `is_demo = true`. Forged context, expiry, revocation, and cross-workspace attempts fail closed. No `demo_sessions` policy queries the session table recursively.
+- `demo_template_versions` is immutable after seeding. Demo sessions cannot change token, workspace, seed, creation, expiry, or IP-hash identity fields.
+- Cleanup can select/delete only demo workspaces, updates only demo sessions/rate rows, and aborts deletion when a session is not bound to a demo workspace. Real tenant rows remain untouched.
+- Role bootstrap is in `infra/postgres/init/01-roles.sh`; roles are cluster-scoped. Downgrade removes demo objects and grants but keeps the roles/membership for a safe re-upgrade. The migration validates role attributes, memberships, function owners, and grant boundaries before use.
+
 ## 7. Financial safety controls
 
 **Implemented schema controls (Phase 2):**
@@ -204,7 +216,7 @@ Phase 2 authorization review added explicit tests for owner-only membership writ
 - PQC audit checkpoints are a Phase 10 experiment and do not make the application “quantum-safe.”
 - Backup/restore and retention policies must be implemented and tested before real production data.
 - `anon`/`authenticated` revocation is conditional on those roles existing; local verification had no such roles.
-- Public demo entry is not implemented. The seeded demo workspace is hidden from the app role and the frontend does not bypass RLS. [ADR 0019](DECISIONS/0019-demo-authorization-boundary.md) proposes a per-session, server-issued demo boundary, but it is unimplemented pending Phase 5/7 financial APIs and security review.
+- Public demo entry is not implemented. The seeded demo workspace is hidden from the app role and the frontend does not bypass RLS. [ADR 0019](DECISIONS/0019-demo-authorization-boundary.md) remains **Proposed** pending security review and the Phase 5/7 financial APIs. Phase 3A implements its database/role/RLS layer only; there is no demo HTTP endpoint, authentication middleware, frontend mode, token storage, cleanup worker, or public enablement. `DEMO_ENABLED` remains false.
 - Playwright browser tests use a test-only Supabase-compatible session and intercepted API because no live Supabase project exists. This is not a production bypass and does not verify live token issuance.
 
 Do not claim a control exists until it is implemented and its test is observed passing.

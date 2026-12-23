@@ -35,6 +35,9 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S101", "S105", "S106", "S608"]
+# Migration files contain long static SQL blocks and interpolated role/function
+# signatures. They are reviewed SQL, not user input.
+"app/db/migrations/**/*.py" = ["E501", "S608"]
 
 [tool.ruff.format]
 quote-style = "double"

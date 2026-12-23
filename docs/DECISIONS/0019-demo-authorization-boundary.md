@@ -5,7 +5,7 @@
 - **Decision owners:** Engineering / security review
 - **Related:** ADR 0014, ADR 0017, ADR 0018
 - **Affects:** Phase 3 demo closeout, Phase 5 reconciliation APIs, Phase 7 receipts, Phase 8 security verification, Phase 9 public deployment
-- **Implementation status:** Not implemented. This ADR changes no production code, migration, RLS policy, or demo exposure.
+- **Implementation status:** Phase 3A implements the database/role/RLS layer only (migration `0004_demo_authorization` and adversarial PostgreSQL tests). Security review is still required. No demo HTTP route, authentication middleware, frontend mode, token storage, cleanup worker, or public enablement exists; `DEMO_ENABLED` remains false.
 
 ## 1. Executive decision
 
@@ -609,7 +609,7 @@ Estimated effort: **8–12 engineer-days** plus security review and Phase 5/7 de
 
 ## 12. Explicit limitations and remaining risks
 
-- This ADR is a **proposal**. No demo route, token, RLS policy, migration, or frontend path is implemented or exposed.
+- This ADR remains a **proposal**. Phase 3A implements only the database/role/RLS layer. No demo HTTP route, authentication middleware, frontend path, cleanup worker, or public enablement is implemented or exposed.
 - No complete demo can be delivered before Phase 5 confirmation/allocation and Phase 7 receipt APIs exist. Phase 3 remains in progress and its end-to-end demo criterion remains unmet.
 - Normal Supabase/JWKS verification remains unverified live; the demo recommendation intentionally avoids that dependency but does not solve normal-auth verification.
 - Opaque bearer tokens are replayable until expiry; TTL, revocation, synthetic-only scope, and rate limits reduce but do not eliminate this. HTTPS and no token logging are mandatory.

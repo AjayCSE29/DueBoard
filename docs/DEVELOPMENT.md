@@ -88,8 +88,12 @@ login is possible. Supabase must be configured with asymmetric signing for the b
 | `dueboard_admin` | local bootstrap superuser | Not used by the app or migrations |
 | `dueboard_migrator` | owns the `dueboard` database and schema | Used only by Alembic |
 | `dueboard_app` | runtime API role | `NOBYPASSRLS`; no schema ownership |
+| `dueboard_demo_session` | demo session/rate function owner | `NOLOGIN`, `NOBYPASSRLS`, owns no tables |
+| `dueboard_demo_provisioner` | demo workspace clone function owner | `NOLOGIN`, `NOBYPASSRLS`, owns no tables |
+| `dueboard_demo_cleanup` | demo cleanup function owner | `NOLOGIN`, `NOBYPASSRLS`, owns no tables |
+| `dueboard_demo_cleanup_executor` | test/worker cleanup login | Only cleanup-function EXECUTE; no table grants |
 
-The init script grants the app `USAGE` on `public` and default SELECT/INSERT/UPDATE (no DELETE) for future tables; migration `0002_identity_schema` makes grants explicit, revokes DELETE/TRUNCATE and audit updates, enables RLS, and creates the transaction-local context helpers.
+The init script grants the app `USAGE` on `public` and default SELECT/INSERT/UPDATE (no DELETE) for future tables; migration `0002_identity_schema` makes grants explicit, revokes DELETE/TRUNCATE and audit updates, enables RLS, and creates the transaction-local context helpers. It also creates the four demo roles, and grants `dueboard_migrator` a `SET`-only, non-inheriting membership in each NOLOGIN function owner for ownership assignment during migrations. Migration `0004_demo_authorization` validates those roles and implements the demo objects. Roles are cluster-scoped, so downgrading `0004` leaves them in place for a safe re-upgrade.
 
 Development passwords live in `.env.example` and are intentionally not production credentials. Change them in a deployed environment; never reuse them.
 
@@ -121,6 +125,7 @@ See [`.env.example`](../.env.example). Current variables include:
 | `ENVIRONMENT` | `development`, `test`, or `production` |
 | `DATABASE_URL` | Runtime PostgreSQL URL for `dueboard_app` |
 | `MIGRATION_DATABASE_URL` | Alembic URL for `dueboard_migrator` |
+| `DEMO_CLEANUP_DATABASE_URL` | Test-only URL for the cleanup executor; required by `scripts/check.sh`; no worker/CLI exists in Phase 3A |
 | `DATABASE_CONNECT_TIMEOUT_SECONDS` | Bounded readiness/connect timeout |
 | `CORS_ORIGINS` | JSON list of explicit browser origins |
 | `REQUEST_ID_HEADER` | Correlation header, default `X-Request-ID` |
@@ -186,7 +191,7 @@ bypass.
 The script requires:
 
 - `uv` and `npm` on `PATH`;
-- a reachable PostgreSQL database with both `DATABASE_URL` (app role) and `MIGRATION_DATABASE_URL` (migrator role) configured, normally from `.env`;
+- a reachable PostgreSQL database with `DATABASE_URL` (app role), `MIGRATION_DATABASE_URL` (migrator role), and `DEMO_CLEANUP_DATABASE_URL` (cleanup executor test role) configured, normally from `.env`;
 - no live AI or Supabase credentials.
 
 It runs a frozen backend install, Alembic upgrade + drift check, Ruff, strict mypy, pytest (including owner-only membership, RLS, and API integration tests as `dueboard_app`), then a clean frontend install, lint/type/tests/build, and Playwright browser tests. Playwright Chromium must be installed. It fails immediately and does not silently skip database checks. It applies migrations to the configured development database.
@@ -218,6 +223,7 @@ CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase
 | RLS tests see no rows | Confirm the transaction sets `app.current_user_id` / `app.current_workspace_id` |
 | `new row violates row-level security` on workspace creation | The creator membership may be missing; use the workspace service and current-user context |
 | `MIGRATION_DATABASE_URL` errors | Migrations and seed deliberately use `dueboard_migrator`, never the app role |
+| Missing demo role during migration | Recreate the local database so `01-roles.sh` runs, or provision the NOLOGIN/executor roles and migrator memberships with an administrative role |
 | Frontend cannot load | Node 20+ required; use `npm ci` rather than `npm install` for reproducibility |
 | Browser tests cannot launch | Run `npx playwright install chromium` in `frontend/` |
 | Config screen appears | Set `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` and restart Vite |

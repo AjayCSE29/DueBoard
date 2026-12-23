@@ -363,6 +363,30 @@ No raw prompts, statements, or phone numbers. Index: `(workspace_id, created_at 
 
 PK: `(workspace_id, key)`. A repeated key with a different `request_hash` is rejected. Cleanup after expiry by the worker.
 
+### 3.16 Demo authorization tables (migration `0004_demo_authorization`)
+
+These tables implement the PostgreSQL half of ADR 0019. They are not tenant
+business records and the public demo remains disabled.
+
+| Table | Purpose | Key controls |
+|---|---|---|
+| `demo_template_versions` | Immutable synthetic snapshot used to clone a workspace | PK `version`; SHA-256 `checksum`; JSONB `payload`; before-update/delete trigger rejects mutation |
+| `demo_sessions` | One short-lived opaque session bound to one cloned demo workspace | unique `token_hash`; unique `workspace_id`; active/expiry/revocation checks; immutable token/workspace/seed/expiry/creator fields |
+| `demo_issuance_events` | Per-IP issuance buckets for rate and capacity enforcement | unique `(ip_hash, window_start)`; non-negative `issue_count`; cleanup index |
+
+The clone function copies template rows into the ordinary `workspaces`,
+`students`, `fee_structures`, `fee_obligations`, `statement_imports`,
+`imported_transactions`, and `reconciliation_candidates` tables with fresh UUIDs.
+That deliberately preserves every existing workspace foreign key and constraint
+instead of creating a parallel schema. Each cloned workspace is `is_demo = true`,
+carries the template version, and has no `workspace_members` row.
+
+`demo_template_versions` is not protected with `FORCE ROW LEVEL SECURITY`; the
+migration owner owns it and is the only writer. `demo_sessions` also has RLS
+enabled without `FORCE`; runtime roles are non-owners and are fully subject to
+policy checks. The template checksum is computed when the migration seeds
+`demo.v1` and records provenance; immutability is enforced by the trigger.
+
 ## 4. Derived values and reports
 
 - `obligation.paid_paise = SUM(amount_paise) of posted allocations`.
@@ -373,7 +397,7 @@ PK: `(workspace_id, key)`. A repeated key with a different `request_hash` is rej
 
 ## 5. Row Level Security (implemented)
 
-- RLS is enabled on all 16 business tables. The app role is `dueboard_app`, which is **not** the table owner and has `NOBYPASSRLS`.
+- RLS is enabled on all 16 business tables and on the three demo authorization tables. The app role is `dueboard_app`, which is **not** the table owner and has `NOBYPASSRLS`.
 - Request transactions set `app.current_user_id` and, after membership resolution, `app.current_workspace_id` with `set_config(..., true)`. Missing context returns no rows.
 - Helper functions:
   - `app.current_user_id()` and `app.current_workspace_id()` read transaction-local settings;
@@ -384,8 +408,14 @@ PK: `(workspace_id, key)`. A repeated key with a different `request_hash` is rej
 - Demo workspaces are excluded by every helper and by the self-membership policy. Ordinary tenant membership cannot read demo rows.
 - Triggers reject changes to `workspace_id`, `workspaces.created_by`, and `workspaces.is_demo`.
 - `audit_events` has no update/delete policies and no UPDATE/DELETE/TRUNCATE privileges for the app role. `workspace_members` is the only table with an app-role DELETE grant, restricted by an owner-only policy.
+- Migration `0004_demo_authorization` adds additive demo SELECT policies for `dueboard_app` on `workspaces` and the six currently demo-readable tenant tables. They require the transaction-local demo session/workspace/token-hash settings and call `app.is_active_demo_session`, which verifies status, expiry, token hash, workspace binding, and `workspaces.is_demo`.
+- `dueboard_app` has no direct grants on `demo_sessions`, `demo_issuance_events`, or `demo_template_versions`. The NOLOGIN owner roles (`dueboard_demo_session`, `dueboard_demo_provisioner`, `dueboard_demo_cleanup`) act only through fixed `SECURITY DEFINER` functions. The cleanup executor has EXECUTE on the cleanup function only and no table grants.
+- The provisioner can insert only a demo workspace and children bound to the transaction-local provisioning workspace. It cannot read, update, or delete real tenant rows. The cleanup role can select/delete only demo workspaces and can select/update/delete demo session/rate rows.
+- `demo_sessions` has RLS enabled but not FORCE. The migration owner bypasses RLS for maintenance; no runtime role owns the table. No policy on `demo_sessions` calls `app.is_active_demo_session`, avoiding recursive policy lookup.
+- The existing `workspaces` SELECT/INSERT policies and the INSERT policies of the provisioner-writable tenant tables are scoped to `dueboard_app` in migration `0004`. Their predicates are unchanged; this prevents NOLOGIN demo roles from needing membership-helper EXECUTE grants.
 - Migrations run as `dueboard_migrator`. The service-role key is not used for tenant-scoped request handling. Supabase `anon`/`authenticated` access to these tables is revoked if those roles exist.
-- Tests connect as the real `dueboard_app` role; the migration role is not used to claim RLS success.
+- The role bootstrap creates the demo roles. `dueboard_migrator` is a `SET`-only, non-inheriting member of each NOLOGIN function owner solely to assign function ownership during migrations; `dueboard_app` and the cleanup executor are not members.
+- Tests connect as the real `dueboard_app`, `dueboard_demo_cleanup_executor`, and migrator roles; the migration role is not used to claim RLS success.
 
 ## 6. Invariants and their tests
 
@@ -404,10 +434,13 @@ PK: `(workspace_id, key)`. A repeated key with a different `request_hash` is rej
 | Audit sequence monotonic | Advisory-lock helper + uniqueness test (Phase 2) |
 | Cross-tenant parent links rejected | Composite FK tests (Phase 2) |
 | Reminder not claimed delivered | Schema status model only; workflow Phase 7 |
+| Demo session bound to active demo workspace + token hash | Adversarial database tests reject forged/missing/mismatched/expired/revoked contexts |
+| Demo cleanup cannot delete real tenants | Cleanup RLS and function checks; real-workspace binding test leaves the tenant intact |
 
 ## 7. Migration and evolution rules
 
 - Every schema change is an Alembic migration; no manual production DDL.
+- Migration `0004_demo_authorization` is reversible. Roles are cluster-scoped and are bootstrapped by `infra/postgres/init/01-roles.sh`; downgrade removes demo objects, policies, and grants but intentionally leaves the NOLOGIN/executor roles and migrator membership in place for a safe re-upgrade.
 - Migrations are reviewed for reversibility and tested against an empty database and the previous revision.
 - Destructive changes (dropping columns/tables) require a documented data-retention decision.
 - Seed data for demo is versioned and synthetic; it is never mixed into a real workspace.

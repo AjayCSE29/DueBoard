@@ -88,6 +88,7 @@ jobs:
           PGPORT: "5432"
           DB_MIGRATOR_PASSWORD: dueboard_ci_migrator
           DB_APP_PASSWORD: dueboard_ci_app
+          DB_CLEANUP_EXECUTOR_PASSWORD: dueboard_ci_cleanup
         run: bash infra/postgres/init/01-roles.sh
 
       - name: Set up uv
@@ -122,9 +123,23 @@ jobs:
           ENVIRONMENT: test
           DATABASE_URL: postgresql+psycopg://dueboard_app:dueboard_ci_app@127.0.0.1:5432/dueboard
           MIGRATION_DATABASE_URL: postgresql+psycopg://dueboard_migrator:dueboard_ci_migrator@127.0.0.1:5432/dueboard
+          DEMO_CLEANUP_DATABASE_URL: postgresql+psycopg://dueboard_demo_cleanup_executor:dueboard_ci_cleanup@127.0.0.1:5432/dueboard
           CORS_ORIGINS: '["http://localhost:5173"]'
         run: |
           uv run alembic upgrade head
           uv run alembic check
           uv run pytest -q
           uv run alembic current
+
+      - name: Verify migration downgrade and re-upgrade
+        working-directory: backend
+        env:
+          ENVIRONMENT: test
+          DATABASE_URL: postgresql+psycopg://dueboard_app:dueboard_ci_app@127.0.0.1:5432/dueboard
+          MIGRATION_DATABASE_URL: postgresql+psycopg://dueboard_migrator:dueboard_ci_migrator@127.0.0.1:5432/dueboard
+          DEMO_CLEANUP_DATABASE_URL: postgresql+psycopg://dueboard_demo_cleanup_executor:dueboard_ci_cleanup@127.0.0.1:5432/dueboard
+          CORS_ORIGINS: '["http://localhost:5173"]'
+        run: |
+          uv run alembic downgrade 0003_owner_membership
+          uv run alembic upgrade head
+          uv run alembic check
