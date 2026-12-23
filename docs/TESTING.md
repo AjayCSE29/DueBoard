@@ -212,7 +212,7 @@ A change is mergeable only when:
 | Demo proxy/IP resolution | Complete locally | 6 unit tests for trusted/untrusted peers, IPv4/IPv6, malformed/ambiguous chains, HMAC stability |
 | Demo cleanup CLI | Complete locally | 6 tests: executor-only URL, role verification, bounded batch, missing config, sanitized output |
 | Demo frontend mode | Complete locally | 102 Vitest tests and 17 Playwright tests (normal + real-backend demo); sessionStorage lifecycle, mode isolation, transient-outage retry, storage preflight, banner, restore/reset/exit, 360/390/desktop |
-| Student management API | Complete locally | 27 API/domain/RLS tests: CRUD, archive/restore, filters/search/pagination, role matrix, cross-workspace denial, audit integrity/privacy/rollback, direct `dueboard_app` isolation |
+| Student management API | Complete locally | 35 API/domain/RLS/concurrency tests: CRUD, phone validation, archive/restore locking, filters/search/pagination/offset bounds, role matrix, cross-workspace denial, audit integrity/privacy/rollback, direct `dueboard_app` isolation |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
 | CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
@@ -347,25 +347,26 @@ Evidence screenshots: desktop demo overview/Students, 390px overview after reloa
 Observed locally:
 
 ```text
-backend pytest -q                    246 passed, 1 third-party warning
+backend pytest -q                    254 passed, 1 third-party warning
 backend Ruff format/lint             passed
 backend mypy app                     passed (65 source files)
 alembic check                        no drift
 scripts/check.sh                     all backend + frontend checks passed
 ```
 
-Phase 4A adds 27 student API/domain tests covering:
+Phase 4A adds 35 student API/domain/RLS/concurrency tests covering:
 
 - create/get/update/archive/restore and trimmed optional fields;
-- empty/whitespace names; overlong display-name, phone, email, guardian-name and notes values; invalid email/phone;
+- empty/whitespace names; overlong display-name, phone, email, guardian-name and notes values; invalid email/phone; punctuation-only and too-few-digit phones rejected on create and update;
 - partial updates preserving omitted fields and explicitly clearing null optional fields;
 - unknown-field, `display_name: null`, `status` and `workspace_id` injection rejection;
 - active/archived/all filtering, case-insensitive search with literal wildcard handling, stable ordering and bounded pagination;
 - owner/admin/tutor mutation and viewer read-only behavior;
 - unauthenticated requests, demo-token rejection, cross-workspace reads/writes and forged workspace IDs;
-- archive/restore idempotency and preservation of existing fee structures/obligations;
-- exactly-one audit event per mutation, safe field-name metadata only, no phone/email/guardian/notes values, no-op audit suppression, and audit-failure rollback;
-- direct RLS isolation as the real `dueboard_app` role with workspace context present, absent, and foreign.
+- archive/restore idempotency, row-lock serialization under independent concurrent transactions, and preservation of existing fee structures/obligations;
+- exactly-one audit event per mutation, safe field-name metadata only, no phone/email/guardian/notes values, no-op audit suppression, and create/update/archive/restore audit-failure rollback;
+- direct RLS isolation as the real `dueboard_app` role with workspace context present, absent, and foreign;
+- defensive validation of unrepresentable pagination offsets.
 
 No Alembic migration was added; the existing `students` table and RLS policies are used unchanged. The frontend Students screen remains a backend-pending placeholder until Phase 4B.
 

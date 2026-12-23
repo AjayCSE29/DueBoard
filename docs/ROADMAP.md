@@ -226,9 +226,10 @@ A Phase 3 authorization/access implementation must not be described as a complet
 ### Phase 4A evidence
 
 - `GET|POST /api/v1/workspaces/{workspace_id}/students`, `GET|PATCH /{student_id}`, `POST /{student_id}/archive`, `POST /{student_id}/restore`.
-- Search, active/archived/all filtering, stable ordering, bounded pagination (max 100), trimmed input and Pydantic/DB length validation.
+- Search, active/archived/all filtering, stable ordering, bounded pagination (max 100 with defensive offset validation), trimmed input, Pydantic/DB length validation, and phone formats requiring at least three digits.
 - Owner/admin/tutor manage; viewer reads; unauthenticated requests are rejected; foreign-workspace and forged workspace attempts are denied.
-- Every successful mutation appends exactly one audit event in the same transaction; no-op archive/restore/update adds no event; audit failure rolls back.
+- Every successful mutation appends exactly one audit event in the same transaction; no-op archive/restore/update adds no event; audit failure rolls back create/update/archive/restore.
+- Archive/restore use row-level locking; independent concurrent transactions produce one transition and one audit event.
 - Tests run against the real `dueboard_app` role and confirm RLS isolation.
 - No migration was required; the existing `students` table and policies are used unchanged.
 

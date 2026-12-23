@@ -1,24 +1,30 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, text, update
+from sqlalchemy import create_engine, func, select, text, update
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user
 from app.auth.types import AuthenticatedUser
+from app.core.config import Settings
+from app.db.context import set_user_context, set_workspace_context
 from app.domain.audit.models import AuditEvent
 from app.domain.fees.models import FeeObligation, FeeStructure
 from app.domain.identity.models import WorkspaceMember
 from app.domain.students.models import Student
-from tests.integration_helpers import TwoTenants
+from app.domain.students.service import archive_student, restore_student
+from tests.integration_helpers import TenantSeed, TwoTenants
 
 
 def authenticate(app: FastAPI, user_id: uuid.UUID) -> None:
@@ -79,6 +85,61 @@ def _audit_count(engine: Engine, workspace_id: uuid.UUID) -> int:
         )
 
 
+def _run_lockstep_transitions(
+    engine: Engine,
+    seed: TenantSeed,
+    first_operation: Callable[[Session], str],
+    second_operation: Callable[[Session], str],
+) -> tuple[str, str]:
+    """Run two independent transactions with the first holding the row lock."""
+    results: dict[str, str] = {}
+    errors: list[BaseException] = []
+    first_ready = threading.Event()
+    second_started = threading.Event()
+
+    def configure(session: Session) -> None:
+        set_user_context(session, seed.user_id)
+        set_workspace_context(session, seed.workspace_id)
+
+    def run_first() -> None:
+        try:
+            with Session(engine, expire_on_commit=False) as session, session.begin():
+                configure(session)
+                results["first"] = first_operation(session)
+                first_ready.set()
+                if not second_started.wait(timeout=10):
+                    raise RuntimeError("Second transaction did not start.")
+                # Keep the first transaction open so the second attempts the lock.
+                time.sleep(0.2)
+        except BaseException as exc:  # pragma: no cover - surfaced below
+            errors.append(exc)
+            first_ready.set()
+
+    def run_second() -> None:
+        try:
+            if not first_ready.wait(timeout=10):
+                raise RuntimeError("First transaction did not acquire the row lock.")
+            second_started.set()
+            with Session(engine, expire_on_commit=False) as session, session.begin():
+                configure(session)
+                results["second"] = second_operation(session)
+        except BaseException as exc:  # pragma: no cover - surfaced below
+            errors.append(exc)
+
+    first_thread = threading.Thread(target=run_first)
+    second_thread = threading.Thread(target=run_second)
+    first_thread.start()
+    second_thread.start()
+    first_thread.join(timeout=15)
+    second_thread.join(timeout=15)
+    assert not first_thread.is_alive()
+    assert not second_thread.is_alive()
+    if errors:
+        raise errors[0]
+    assert set(results) == {"first", "second"}
+    return results["first"], results["second"]
+
+
 @contextmanager
 def _student_rls_connection(
     engine: Engine,
@@ -128,6 +189,14 @@ def test_list_students_is_paginated_stable_and_bounded(
         f"/api/v1/workspaces/{a.workspace_id}/students",
         params={"page": 0},
     )
+    huge_page = api_client.get(
+        f"/api/v1/workspaces/{a.workspace_id}/students",
+        params={"page": 10**20, "page_size": 100},
+    )
+    unrepresentable_offset = api_client.get(
+        f"/api/v1/workspaces/{a.workspace_id}/students",
+        params={"page": 2**63 + 1, "page_size": 1},
+    )
 
     assert first.status_code == second.status_code == third.status_code == 200
     body = first.json()
@@ -140,6 +209,9 @@ def test_list_students_is_paginated_stable_and_bounded(
     assert [item["display_name"] for item in third.json()["students"]] == ["Test Student A"]
     assert too_large.status_code == 422
     assert zero_page.status_code == 422
+    assert huge_page.status_code == 422
+    assert huge_page.json()["error"]["code"] == "validation_error"
+    assert unrepresentable_offset.status_code == 422
 
 
 def test_student_ordering_uses_id_as_a_stable_tiebreaker(
@@ -299,6 +371,10 @@ def test_create_student_trims_fields_and_preserves_nulls(
         {"display_name": "Long notes", "notes": "n" * 4001},
         {"display_name": "Bad email", "contact_email": "not-an-email"},
         {"display_name": "Bad phone", "contact_phone": "call-me"},
+        {"display_name": "Punctuation plus", "contact_phone": "+++"},
+        {"display_name": "Punctuation dashes", "contact_phone": "---"},
+        {"display_name": "Punctuation parens", "contact_phone": "()"},
+        {"display_name": "Too few digits", "contact_phone": "+12"},
         {"display_name": "Injected workspace", "workspace_id": str(uuid.uuid4())},
         {"display_name": "Injected status", "status": "archived"},
     ],
@@ -316,6 +392,57 @@ def test_create_student_validation(
     )
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
+
+
+def test_phone_formats_are_validated_on_create_and_update(
+    api_app: FastAPI,
+    api_client: TestClient,
+    seeded_tenants: TwoTenants,
+    migrator_engine: Engine,
+) -> None:
+    a = seeded_tenants.a
+    authenticate(api_app, a.user_id)
+    valid_formats = [
+        "+91 98765 43210",
+        "9876543210",
+        "(022) 1234-5678",
+        "+1-202-555-0123",
+        "+12 345",
+    ]
+    for index, phone in enumerate(valid_formats):
+        created = _create_student(
+            api_client,
+            a.workspace_id,
+            display_name=f"Phone Format {index}",
+            contact_phone=phone,
+        )
+        assert created["contact_phone"] == phone
+
+    created = _create_student(
+        api_client,
+        a.workspace_id,
+        display_name="Phone Update",
+        contact_phone="+91 98765 43210",
+    )
+    student_id = created["id"]
+    updated = api_client.patch(
+        f"/api/v1/workspaces/{a.workspace_id}/students/{student_id}",
+        json={"contact_phone": "(022) 1234-5678"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["contact_phone"] == "(022) 1234-5678"
+
+    for invalid in ("+++", "---", "()", "+12", "abc", "+12+345"):
+        response = api_client.patch(
+            f"/api/v1/workspaces/{a.workspace_id}/students/{student_id}",
+            json={"contact_phone": invalid},
+        )
+        assert response.status_code == 422, invalid
+
+    with Session(migrator_engine) as session:
+        stored = session.get(Student, uuid.UUID(str(student_id)))
+        assert stored is not None
+        assert stored.contact_phone == "(022) 1234-5678"
 
 
 def test_update_student_preserves_omitted_and_clears_explicit_nulls(
@@ -694,7 +821,165 @@ def test_students_rls_isolates_app_role_connection(
         assert connection.scalar(text("SELECT count(*) FROM students")) == 0
 
 
-def test_audit_failure_rolls_back_create_and_update(
+def test_concurrent_archive_calls_create_one_transition_and_one_audit(
+    seeded_tenants: TwoTenants,
+    migrator_engine: Engine,
+    integration_settings: Settings,
+) -> None:
+    a = seeded_tenants.a
+    engine = create_engine(
+        integration_settings.database_url or "",
+        pool_size=2,
+        max_overflow=0,
+        pool_pre_ping=True,
+    )
+    before = _audit_count(migrator_engine, a.workspace_id)
+
+    def archive(session: Session) -> str:
+        return archive_student(
+            session,
+            workspace_id=a.workspace_id,
+            actor=AuthenticatedUser(user_id=a.user_id),
+            actor_role="owner",
+            student_id=a.student_id,
+        ).status
+
+    try:
+        first, second = _run_lockstep_transitions(engine, a, archive, archive)
+    finally:
+        engine.dispose()
+
+    assert first == second == "archived"
+    assert _audit_count(migrator_engine, a.workspace_id) == before + 1
+    with Session(migrator_engine) as session:
+        student = session.get(Student, a.student_id)
+        assert student is not None
+        assert student.status == "archived"
+        assert student.archived_at is not None
+    actions = [event.action for event in _audit_events(migrator_engine, a.workspace_id)]
+    assert actions.count("student.archived") == 1
+
+
+def test_concurrent_restore_calls_create_one_transition_and_one_audit(
+    api_app: FastAPI,
+    api_client: TestClient,
+    seeded_tenants: TwoTenants,
+    migrator_engine: Engine,
+    integration_settings: Settings,
+) -> None:
+    a = seeded_tenants.a
+    authenticate(api_app, a.user_id)
+    archived = api_client.post(
+        f"/api/v1/workspaces/{a.workspace_id}/students/{a.student_id}/archive"
+    )
+    assert archived.status_code == 200
+    before = _audit_count(migrator_engine, a.workspace_id)
+    engine = create_engine(
+        integration_settings.database_url or "",
+        pool_size=2,
+        max_overflow=0,
+        pool_pre_ping=True,
+    )
+
+    def restore(session: Session) -> str:
+        return restore_student(
+            session,
+            workspace_id=a.workspace_id,
+            actor=AuthenticatedUser(user_id=a.user_id),
+            actor_role="owner",
+            student_id=a.student_id,
+        ).status
+
+    try:
+        first, second = _run_lockstep_transitions(engine, a, restore, restore)
+    finally:
+        engine.dispose()
+
+    assert first == second == "active"
+    assert _audit_count(migrator_engine, a.workspace_id) == before + 1
+    with Session(migrator_engine) as session:
+        student = session.get(Student, a.student_id)
+        assert student is not None
+        assert student.status == "active"
+        assert student.archived_at is None
+    actions = [event.action for event in _audit_events(migrator_engine, a.workspace_id)]
+    assert actions.count("student.restored") == 1
+
+
+def test_concurrent_archive_and_restore_serialize_to_a_valid_state(
+    seeded_tenants: TwoTenants,
+    migrator_engine: Engine,
+    integration_settings: Settings,
+) -> None:
+    a = seeded_tenants.a
+    engine = create_engine(
+        integration_settings.database_url or "",
+        pool_size=2,
+        max_overflow=0,
+        pool_pre_ping=True,
+    )
+    barrier = threading.Barrier(2)
+    errors: list[BaseException] = []
+
+    def run(operation: Callable[[Session], object]) -> None:
+        try:
+            barrier.wait(timeout=10)
+            with Session(engine, expire_on_commit=False) as session, session.begin():
+                set_user_context(session, a.user_id)
+                set_workspace_context(session, a.workspace_id)
+                operation(session)
+        except BaseException as exc:  # pragma: no cover - surfaced below
+            errors.append(exc)
+
+    def archive(session: Session) -> object:
+        return archive_student(
+            session,
+            workspace_id=a.workspace_id,
+            actor=AuthenticatedUser(user_id=a.user_id),
+            actor_role="owner",
+            student_id=a.student_id,
+        )
+
+    def restore(session: Session) -> object:
+        return restore_student(
+            session,
+            workspace_id=a.workspace_id,
+            actor=AuthenticatedUser(user_id=a.user_id),
+            actor_role="owner",
+            student_id=a.student_id,
+        )
+
+    archive_thread = threading.Thread(target=run, args=(archive,))
+    restore_thread = threading.Thread(target=run, args=(restore,))
+    try:
+        archive_thread.start()
+        restore_thread.start()
+        archive_thread.join(timeout=15)
+        restore_thread.join(timeout=15)
+    finally:
+        engine.dispose()
+
+    assert not archive_thread.is_alive()
+    assert not restore_thread.is_alive()
+    if errors:
+        raise errors[0]
+    with Session(migrator_engine) as session:
+        student = session.get(Student, a.student_id)
+        assert student is not None
+        assert student.status in {"active", "archived"}
+        assert (student.status == "archived") == (student.archived_at is not None)
+    actions = [
+        event.action
+        for event in _audit_events(migrator_engine, a.workspace_id)
+        if event.action in {"student.archived", "student.restored"}
+    ]
+    if student.status == "active":
+        assert actions == ["student.archived", "student.restored"]
+    else:
+        assert actions == ["student.archived"]
+
+
+def test_audit_failure_rolls_back_create_update_archive_and_restore(
     api_app: FastAPI,
     seeded_tenants: TwoTenants,
     migrator_engine: Engine,
@@ -702,6 +987,18 @@ def test_audit_failure_rolls_back_create_and_update(
 ) -> None:
     a = seeded_tenants.a
     authenticate(api_app, a.user_id)
+    archived_student_id = uuid.uuid4()
+    archived_at = datetime.now(UTC)
+    with Session(migrator_engine) as session, session.begin():
+        session.add(
+            Student(
+                id=archived_student_id,
+                workspace_id=a.workspace_id,
+                display_name="Restore Rollback",
+                status="archived",
+                archived_at=archived_at,
+            )
+        )
 
     def fail_audit(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("forced audit failure")
@@ -719,10 +1016,14 @@ def test_audit_failure_rolls_back_create_and_update(
         archived = client.post(
             f"/api/v1/workspaces/{a.workspace_id}/students/{a.student_id}/archive"
         )
+        restored = client.post(
+            f"/api/v1/workspaces/{a.workspace_id}/students/{archived_student_id}/restore"
+        )
 
     assert created.status_code == 500
     assert updated.status_code == 500
     assert archived.status_code == 500
+    assert restored.status_code == 500
     with Session(migrator_engine) as session:
         assert (
             session.scalar(
@@ -737,3 +1038,7 @@ def test_audit_failure_rolls_back_create_and_update(
         assert student.display_name == "Test Student A"
         assert student.status == "active"
         assert student.archived_at is None
+        restore_target = session.get(Student, archived_student_id)
+        assert restore_target is not None
+        assert restore_target.status == "archived"
+        assert restore_target.archived_at == archived_at

@@ -18,6 +18,7 @@ from app.domain.students.models import Student
 _ALLOWED_UPDATE_FIELDS = frozenset(
     {"display_name", "contact_phone", "contact_email", "guardian_name", "notes"}
 )
+_MAX_SQL_OFFSET = 2**63 - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,13 +54,16 @@ def _student_or_404(
     session: Session,
     workspace_id: uuid.UUID,
     student_id: uuid.UUID,
+    *,
+    for_update: bool = False,
 ) -> Student:
-    student = session.scalar(
-        select(Student).where(
-            Student.workspace_id == workspace_id,
-            Student.id == student_id,
-        )
+    statement = select(Student).where(
+        Student.workspace_id == workspace_id,
+        Student.id == student_id,
     )
+    if for_update:
+        statement = statement.with_for_update()
+    student = session.scalar(statement)
     if student is None:
         raise AppError(404, "student_not_found", "The student was not found.")
     return student
@@ -78,6 +82,9 @@ def list_students(
         raise AppError(422, "validation_error", "Page must be at least 1.")
     if page_size < 1 or page_size > 100:
         raise AppError(422, "validation_error", "Page size must be between 1 and 100.")
+    if page > 1 and (page - 1) > _MAX_SQL_OFFSET // page_size:
+        raise AppError(422, "validation_error", "Page is too large.")
+    offset = (page - 1) * page_size
 
     conditions: list[ColumnElement[bool]] = [Student.workspace_id == workspace_id]
     if status is not None:
@@ -94,7 +101,7 @@ def list_students(
             .where(*conditions)
             .order_by(func.lower(Student.display_name), Student.id)
             .limit(page_size)
-            .offset((page - 1) * page_size)
+            .offset(offset)
         ).all()
     )
     total_pages = (total + page_size - 1) // page_size if total else 0
@@ -226,7 +233,7 @@ def archive_student(
 ) -> Student:
     require_capability(actor_role, Capability.MANAGE_STUDENTS)
 
-    student = _student_or_404(session, workspace_id, student_id)
+    student = _student_or_404(session, workspace_id, student_id, for_update=True)
     if student.status == StudentStatus.ARCHIVED.value:
         return student
 
@@ -257,7 +264,7 @@ def restore_student(
 ) -> Student:
     require_capability(actor_role, Capability.MANAGE_STUDENTS)
 
-    student = _student_or_404(session, workspace_id, student_id)
+    student = _student_or_404(session, workspace_id, student_id, for_update=True)
     if student.status == StudentStatus.ACTIVE.value:
         return student
 

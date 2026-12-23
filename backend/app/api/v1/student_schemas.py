@@ -12,7 +12,7 @@ from app.domain.enums import StudentStatus
 StudentListStatus = Literal["active", "archived", "all"]
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-_PHONE_PATTERN = re.compile(r"^[0-9+()\-\s]{3,32}$")
+_PHONE_PATTERN = re.compile(r"^\+?[0-9()\-\s]+$")
 
 
 def _trim_required(value: object) -> object:
@@ -35,8 +35,12 @@ def _validate_email(value: str | None) -> str | None:
 
 
 def _validate_phone(value: str | None) -> str | None:
-    if value is not None and not _PHONE_PATTERN.fullmatch(value):
+    if value is None:
+        return None
+    if not _PHONE_PATTERN.fullmatch(value):
         raise ValueError("Enter a valid phone number using digits and standard separators.")
+    if sum(character.isdigit() for character in value) < 3:
+        raise ValueError("Enter a phone number with at least three digits.")
     return value
 
 
