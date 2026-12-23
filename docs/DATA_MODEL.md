@@ -387,6 +387,13 @@ enabled without `FORCE`; runtime roles are non-owners and are fully subject to
 policy checks. The template checksum is computed when the migration seeds
 `demo.v1` and records provenance; immutability is enforced by the trigger.
 
+Migration `0005_demo_session_hardening` keeps the same tables but makes the
+limits authoritative in PostgreSQL: `create_demo_session` rejects a window above
+900 seconds, more than 5 issuances per IP/window, more than 50 active sessions,
+or more than 500 daily issuances. Stricter values remain valid. Cleanup no longer
+accepts a caller timestamp; `cleanup_demo_sessions(p_batch_size)` uses database
+time and bounds the batch size to 1–1000.
+
 ## 4. Derived values and reports
 
 - `obligation.paid_paise = SUM(amount_paise) of posted allocations`.

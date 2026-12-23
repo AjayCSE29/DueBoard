@@ -78,6 +78,9 @@ login is possible. Supabase must be configured with asymmetric signing for the b
 - `GET http://localhost:8000/docs` — OpenAPI UI in development/test only.
 - `GET /api/v1/workspaces/{id}/members` — owner/admin read-only member list.
 - `POST|PATCH|DELETE /api/v1/workspaces/{id}/members...` — owner-only membership changes.
+- `POST /api/v1/demo/sessions` — demo issuance; `503` unless `DEMO_ENABLED=true`.
+- `GET|DELETE /api/v1/demo/session` — demo status/revocation via `X-Demo-Token`.
+- `POST /api/v1/demo/session/reset` — atomic revoke and fresh demo session.
 
 ## 4. Local PostgreSQL
 
@@ -125,7 +128,15 @@ See [`.env.example`](../.env.example). Current variables include:
 | `ENVIRONMENT` | `development`, `test`, or `production` |
 | `DATABASE_URL` | Runtime PostgreSQL URL for `dueboard_app` |
 | `MIGRATION_DATABASE_URL` | Alembic URL for `dueboard_migrator` |
-| `DEMO_CLEANUP_DATABASE_URL` | Test-only URL for the cleanup executor; required by `scripts/check.sh`; no worker/CLI exists in Phase 3A |
+| `DEMO_CLEANUP_DATABASE_URL` | Dedicated cleanup executor URL; used only by the cleanup CLI and tests; required by `scripts/check.sh` |
+| `DEMO_ENABLED` | Enables demo endpoints; defaults to `false` |
+| `DEMO_TOKEN_TTL_SECONDS` | Demo token lifetime; default/max 1800 |
+| `DEMO_IP_HASH_SECRET` | Server-only HMAC key for rate-limit IP hashes |
+| `DEMO_TRUSTED_PROXY_CIDRS` | Explicit trusted proxy IPv4/IPv6 CIDRs; empty by default |
+| `DEMO_ISSUE_WINDOW_SECONDS` | Per-IP issuance window; default/max 900 |
+| `DEMO_ISSUE_PER_IP_LIMIT` | Per-IP issuance limit; default/max 5 |
+| `DEMO_MAX_ACTIVE_SESSIONS` | Active demo session limit; default/max 50 |
+| `DEMO_DAILY_LIMIT` | Global daily issuance limit; default/max 500 |
 | `DATABASE_CONNECT_TIMEOUT_SECONDS` | Bounded readiness/connect timeout |
 | `CORS_ORIGINS` | JSON list of explicit browser origins |
 | `REQUEST_ID_HEADER` | Correlation header, default `X-Request-ID` |
@@ -227,7 +238,7 @@ CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase
 | Frontend cannot load | Node 20+ required; use `npm ci` rather than `npm install` for reproducibility |
 | Browser tests cannot launch | Run `npx playwright install chromium` in `frontend/` |
 | Config screen appears | Set `VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` and restart Vite |
-| Demo entry unavailable | Intended: the backend has no safe public demo authorization boundary |
+| Demo entry unavailable | Intended: `DEMO_ENABLED=false` by default and the frontend has no demo mode |
 
 ## 10. Demo seed/reset
 
@@ -240,9 +251,19 @@ uv run python -m app.db.seed --reset  # recreate only the demo workspace
 ```
 
 The command refuses to run when `ENVIRONMENT=production` and requires `MIGRATION_DATABASE_URL`.
-RLS intentionally hides demo rows from ordinary app-role access. Public demo authorization requires a
-dedicated backend boundary that does not exist yet; the frontend therefore shows an honest
-demo-unavailable state and must not bypass RLS or seed a fake session.
+
+### Demo cleanup CLI
+
+The cleanup command is intentionally separate and never uses `DATABASE_URL` or migrator credentials:
+
+```bash
+cd backend
+uv run python -m app.cli.demo_cleanup --batch-size 100
+```
+
+It requires `DEMO_CLEANUP_DATABASE_URL`, verifies the session is `dueboard_demo_cleanup_executor`, calls only `app.cleanup_demo_sessions(batch_size)`, accepts a batch size of 1–1000, prints only a sanitized deleted count, and returns nonzero on failure. It is safe to run repeatedly; no scheduler is configured in Phase 3B.
+
+RLS intentionally hides demo rows from ordinary app-role access. Phase 3B adds the server-side demo session API, but `DEMO_ENABLED` is false by default and the frontend has no demo mode or token storage. The frontend therefore shows an honest demo-unavailable state and must not bypass RLS or seed a fake session.
 
 ## 11. Developer security practices
 
