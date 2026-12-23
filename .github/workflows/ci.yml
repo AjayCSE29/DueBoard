@@ -85,7 +85,7 @@ jobs:
         run: bash infra/postgres/init/01-roles.sh
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
