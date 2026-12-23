@@ -12,7 +12,7 @@
 | 1 | Engineering foundation | **Complete** | Phase 0 |
 | 2 | Database and identity | **Complete** — live Supabase verification still unverified | Phase 1 |
 | 3 | Frontend | In progress — shell/auth/routes/workspace flows verified; demo blocked; financial APIs pending | Phase 1, Phase 2 API |
-| 4 | Core financial operations | In progress — student management API/frontend and fee-structure API implemented; obligations/payments pending | Phase 2, Phase 3 shell |
+| 4 | Core financial operations | In progress — student management API/frontend, fee-structure API, and obligation period design record; obligations/payments pending | Phase 2, Phase 3 shell |
 | 5 | Reconciliation | Not started | Phase 4 |
 | 6 | AI | Not started | Phase 5, provider credentials |
 | 7 | Notifications and reports | Not started | Phase 4, Phase 5 |
@@ -198,7 +198,7 @@ A Phase 3 authorization/access implementation must not be described as a complet
 
 ## Phase 4 — Core financial operations
 
-**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API; Phase 4B integrates the Students screen with the real API; Phase 4C implements the workspace-scoped recurring fee-structure management API. Obligation materialization, payments, totals, reports and the remaining frontend financial workflows remain pending. The phase is not complete.
+**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API; Phase 4B integrates the Students screen with the real API; Phase 4C implements the workspace-scoped recurring fee-structure management API. Phase 4D records the proposed fee-obligation period semantics and materialization contract in ADR 0020 (Proposed); it is design-only and does not implement materialization. Obligation materialization, payments, totals, reports and the remaining frontend financial workflows remain pending. The phase is not complete.
 
 **Goal:** Students, fees, obligations, payments, balances, and audit — correct and tested.
 
@@ -207,6 +207,7 @@ A Phase 3 authorization/access implementation must not be described as a complet
 - **Phase 4A implemented:** Student list/search/status filters, bounded pagination, get, create, partial update, archive, restore, capability authorization, RLS-backed access, and same-transaction audit events.
 - **Phase 4B implemented:** Functional Students page with search/status/pagination, create/edit dialogs, profile details, archive confirmation/restore, role-aware controls, demo-mode isolation, and real API-backed React Query flows.
 - **Phase 4C implemented:** Recurring fee-structure list/get/create/partial-update/activate/deactivate API with integer-paise validation, same-workspace student checks, capability authorization, RLS-backed access, row locking for updates/transitions, and same-transaction audit events. Obligation materialization is not implemented.
+- **Phase 4D design only:** Proposed fee-obligation period semantics and materialization contract recorded in [ADR 0020](DECISIONS/0020-fee-obligation-period-semantics.md). No application code, schema, migration, endpoint, worker, or frontend change was made. Business recurrence decisions remain pending product-owner approval.
 - Fee obligation materialization (pending).
 - Obligation listing/filtering, waiver/cancel with audit.
 - Manual payment recording path with `origin = manual`, producing the same allocation/audit/outbox semantics as a confirmed statement match and never labelled as bank-verified.
@@ -257,6 +258,13 @@ A Phase 3 authorization/access implementation must not be described as a complet
 - Updates, activation, and deactivation use `SELECT ... FOR UPDATE`; concurrent repeated transitions produce one logical transition and one audit event.
 - Tests run against the real `dueboard_app` role and verify workspace isolation, missing-context emptiness, non-superuser/NOBYPASSRLS execution, and rejection of a cross-workspace student reference by the composite foreign key.
 - No migration was required; the existing `fee_structures` table, constraints, and RLS policies are used unchanged. `alembic check` reports no drift.
+
+### Phase 4D design evidence
+
+- [ADR 0020 — Fee Obligation Period Semantics and Materialization Contract](DECISIONS/0020-fee-obligation-period-semantics.md) is **Proposed**.
+- The ADR compares calendar-aligned and rolling monthly/quarterly periods, start/end and partial-period treatment, due-date interpretation, custom cadence, forward-only edits, activation/deactivation, horizon/backfill, idempotency, audit, and RLS implications.
+- Recommended default policy: calendar months/quarters; inclusive boundaries; skip partial periods without proration; due day in the first month of the period; custom excluded; current-plus-next automatic horizon; explicit bounded backfill; database-enforced idempotency.
+- No period-generation algorithm, obligation service, API, schema, migration, worker, or frontend change was implemented. Obligation materialization remains pending product-owner approval and a later implementation milestone.
 
 ## Phase 5 — Reconciliation
 
