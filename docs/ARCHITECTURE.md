@@ -1,7 +1,7 @@
 # DueBoard — Architecture
 
-**Version:** 0.6 (Phase 4B)
-**Status:** Phase 3 shell/demo mode remains in progress and isolated. Phase 4A adds the workspace-scoped student management domain and API; Phase 4B integrates the Students screen with that API through the existing shell, React Query, Zod contracts, role-aware controls, dialogs and toast patterns. Fee structures, obligations, payments, reconciliation, reports and AI remain later milestones. See [`ROADMAP.md`](ROADMAP.md).
+**Version:** 0.7 (Phase 4C)
+**Status:** Phase 3 shell/demo mode remains in progress and isolated. Phase 4A adds the workspace-scoped student management domain and API; Phase 4B integrates the Students screen with that API through the existing shell, React Query, Zod contracts, role-aware controls, dialogs and toast patterns; Phase 4C adds the workspace-scoped recurring fee-structure management API. Obligation materialization, payments, reconciliation, reports and AI remain later milestones. See [`ROADMAP.md`](ROADMAP.md).
 
 ## 1. Principles
 
@@ -62,6 +62,8 @@ DueBoard/
       api/
         health.py      /health/live and /health/ready
         v1/identity.py me, memberships, workspace access/creation
+        v1/students.py workspace-scoped student management
+        v1/fee_structures.py workspace-scoped recurring fee structures
       auth/
         jwt.py         JWKS verification, cache, key rotation
         dependencies.py bearer/current-user dependencies
@@ -80,8 +82,8 @@ DueBoard/
         migrations/    0001 baseline, 0002 identity schema + RLS
       domain/
         identity/      workspaces, memberships, capabilities, service
-        students/      student model
-        fees/          structures, obligations, lifecycle model
+        students/      student model and service
+        fees/          fee-structure model/service plus obligation lifecycle model
         imports/       statement imports and imported transactions
         reconciliation/ candidates
         payments/      allocations and receipts
@@ -109,9 +111,10 @@ backend/app/
   worker/              outbox consumer
 ```
 
-Student, fee, import, payment, statement parsing, reconciliation, reminder, report, and AI
+Fee obligations, payments, statement parsing, reconciliation, reminder, report, and AI
 **APIs do not exist yet**; their tables exist to lock constraints and isolation before workflows
-are implemented. Phase 3 renders honest backend-pending states for those areas.
+are implemented. Phase 3 renders honest backend-pending states for those areas. Phase 4C
+implements only recurring fee-structure templates; it never materializes obligations.
 
 ### Module boundaries
 
@@ -151,7 +154,8 @@ Rules:
 - `domain/students/` implements the workspace-scoped student service: filtered/paginated listing, get, create, partial update, archive and restore. Mutations require `MANAGE_STUDENTS`; reads require `VIEW_WORKSPACE`. Every successful mutation appends an audit event in the same transaction with field-name metadata only. Archive/restore lock the student row with `SELECT ... FOR UPDATE` before checking lifecycle state, so concurrent duplicates serialize to one transition and one audit event. Pagination rejects offsets outside PostgreSQL's representable range.
 - Migration `0002_identity_schema` creates all 16 tables, composite workspace foreign keys, the derived settlement view, RLS on every table, append-only audit permissions, and explicit app-role grants.
 - Migration `0004_demo_authorization` adds the ADR 0019 database boundary: immutable `demo.v1` template, demo session/rate tables, four dedicated roles, fixed-search-path `SECURITY DEFINER` functions, demo-only RLS policies, and explicit grants. Migration `0005_demo_session_hardening` adds database-enforced rate ceilings and removes caller-supplied cleanup time. Phase 3B adds the demo session API and a bounded cleanup CLI; Phase 3C adds the isolated frontend demo mode. `DEMO_ENABLED` and `VITE_DEMO_ENTRY_ENABLED` default to false, so no demo path is exposed in normal configuration.
-- Phase 4A adds the student management API. Fee structures, obligations, payments, balances, imports, reconciliation, receipts, reminders, reports and AI APIs do not exist yet.
+- Phase 4A adds the student management API. Phase 4C adds the recurring fee-structure management API: filtered/paginated listing, get, create, partial update, activate and deactivate. Fee obligations, payments, balances, imports, reconciliation, receipts, reminders, reports and AI APIs do not exist yet.
+- `domain/fees/` separates the recurring template (`fee_structures`) from individual obligations (`fee_obligations`). Fee-structure mutations require `MANAGE_FEES`, lock the row before update/transition, validate the resulting complete structure, and append exactly one same-transaction audit event per real change. No code in this milestone generates obligations, including for `monthly`, `quarterly`, or `custom` cadences; `custom` is an explicitly managed recurrence placeholder. The current specifications define no active-student precondition for activation, so activation only toggles `is_active`; archived students are not blocked by the existing contract.
 
 ### 4.1 Layers
 
@@ -185,9 +189,12 @@ Request
 Public health endpoints bypass authentication by design. Identity endpoints are
 `GET /api/v1/me`, `GET /api/v1/me/workspaces`, `GET /api/v1/workspaces/{id}`,
 `POST /api/v1/workspaces`, `/api/v1/workspaces/{id}/members` (`GET` owner/admin,
-`POST`/`PATCH`/`DELETE` owner only), and `/api/v1/workspaces/{id}/students`
-(`GET`/`POST`, `GET`/`PATCH /{student_id}`, `POST /{student_id}/archive`, `POST /{student_id}/restore`).
+`POST`/`PATCH`/`DELETE` owner only), `/api/v1/workspaces/{id}/students`
+(`GET`/`POST`, `GET`/`PATCH /{student_id}`, `POST /{student_id}/archive`, `POST /{student_id}/restore`), and
+`/api/v1/workspaces/{id}/fee-structures` (`GET`/`POST`, `GET`/`PATCH /{fee_structure_id}`,
+`POST /{fee_structure_id}/activate`, `POST /{fee_structure_id}/deactivate`).
 Student reads require `VIEW_WORKSPACE`; student writes require `MANAGE_STUDENTS` (owner/admin/tutor).
+Fee-structure reads require `VIEW_WORKSPACE`; writes require `MANAGE_FEES` (owner/admin/tutor).
 The verified JWT subject and database membership record are the only authorization inputs. A workspace
 ID in the path is validated against membership; header/body workspace IDs never grant access. API
 authorization is authoritative; RLS is defense in depth.
@@ -251,6 +258,8 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 
 ### 4.4 Financial state machine
 
+**Fee structure:** a recurring template with `is_active` lifecycle. Create defaults to active; activate/deactivate are idempotent and audit only actual transitions. Editing or deactivating a structure never rewrites previously materialized obligations. Obligation generation is a separate, unimplemented milestone; `custom` cadence is not an automatic calendar schedule.
+
 **Fee obligation:** persist lifecycle `active → waived/cancelled`; derive settlement `pending → partially_paid → paid` from posted allocations in the `fee_obligation_balances` view. No settlement status column exists. See ADR 0013.
 
 **Reconciliation candidate:** `suggested`/`needs_review` are advisory; only human action moves to `confirmed` or `rejected`. `duplicate_or_already_allocated` is a terminal/observational state for a transaction that cannot be allocated again.
@@ -294,7 +303,7 @@ POST   /api/v1/demo/session/reset   revoke + issue in one transaction
 
 ### 5.1 Remaining frontend work
 
-- Wire fee ledger, reconciliation, reminders and reports to real endpoints as they are implemented.
+- Wire fee ledger, reconciliation, reminders and reports to real endpoints as they are implemented. The fee-structure template API exists, but obligation materialization, obligation listing and the Fee Ledger UI remain pending.
 - Complete demo security review and later-phase cleanup/business-data work before enabling public demo entry.
 - Add workspace settings editing when an update endpoint exists.
 - Add route-level code splitting if the >500 kB bundle warning becomes a measured problem.

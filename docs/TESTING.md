@@ -1,7 +1,7 @@
 # DueBoard — Testing Strategy
 
-**Version:** 0.6 (Phase 4B)
-**Status:** Backend identity/RLS/security, demo lifecycle, student management API, and the student management frontend are implemented and executed locally. Fee/payment/import/reconciliation/report APIs and their frontend screens remain later milestones. Live Supabase verification was not possible.
+**Version:** 0.7 (Phase 4C)
+**Status:** Backend identity/RLS/security, demo lifecycle, student management API, the student management frontend, and the fee-structure management API are implemented and executed locally. Fee obligation materialization, payments, imports, reconciliation, reports and the remaining frontend financial screens remain later milestones. Live Supabase verification was not possible.
 
 ## 1. Principles
 
@@ -214,6 +214,7 @@ A change is mergeable only when:
 | Demo frontend mode | Complete locally | 102 Vitest tests and 17 Playwright tests (normal + real-backend demo); sessionStorage lifecycle, mode isolation, transient-outage retry, storage preflight, banner, restore/reset/exit, 360/390/desktop |
 | Student management API | Complete locally | 35 API/domain/RLS/concurrency tests: CRUD, phone validation, archive/restore locking, filters/search/pagination/offset bounds, role matrix, cross-workspace denial, audit integrity/privacy/rollback, direct `dueboard_app` isolation |
 | Student management frontend | Complete locally | 127 Vitest and 27 Playwright tests overall; student-specific contracts, query keys/params, loading/empty/error, search/filter/pagination, create/edit/clear, details, archive/restore, roles, workspace switching, demo isolation, 360/390/desktop |
+| Fee structure management API | Complete locally | 65 API/domain/RLS/concurrency tests: CRUD, cadence/date/paise validation, filters/pagination/offset bounds, protected fields, role matrix, cross-workspace and forged-workspace denial, audit integrity/privacy/rollback, idempotent transitions, row-lock concurrency, direct `dueboard_app` RLS and cross-workspace student FK rejection |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
 | CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
@@ -368,6 +369,32 @@ Phase 4B adds student contracts, React Query hooks, form/dialog components and a
 - Playwright list/search, filters, create, edit/clear, details, archive/restore, viewer, API failure retry, demo isolation and 360/390/desktop overflow checks.
 
 Evidence: `docs/evidence/phase4b/`. Phase 4 remains in progress; fee/payment/reconciliation/report workflows remain deferred.
+
+### Phase 4C fee-structure management API (23 December 2026)
+
+Observed locally:
+
+```text
+backend pytest -q                    319 passed, 1 third-party warning
+backend Ruff format/lint             passed
+backend mypy app                     passed (68 source files)
+alembic check                        no drift
+```
+
+Phase 4C adds 65 fee-structure API/domain/RLS/concurrency tests covering:
+
+- monthly, quarterly and custom creation, workspace/student listing, active/inactive/all filters, stable ordering, bounded pagination and defensive offset validation;
+- strict positive-BIGINT `amount_paise` validation accepting 1 paise and the BIGINT maximum while rejecting zero, negative, float, integral-float, boolean, string and out-of-range values;
+- cadence, due-day, ISO calendar date, end-before-start, unknown-field, protected `workspace_id`/`student_id`/`is_active`, and explicit-null rejection for required update fields;
+- same-workspace student enforcement for existing, foreign and nonexistent students, plus invalid UUIDs;
+- partial updates preserving omitted fields, explicit `end_date` clearing, resulting-complete-structure range validation, no-op audit suppression and preservation of existing obligations;
+- idempotent activate/deactivate and exactly-one audit event per real mutation with safe state and no student PII;
+- create/update/activate/deactivate audit-failure rollback;
+- owner/admin/tutor mutation, viewer read-only, unauthenticated and demo-token rejection, foreign-workspace 404s and forged-body workspace rejection;
+- independent concurrent activation/deactivation serialized by row locking to one transition and one audit event;
+- direct `dueboard_app` RLS isolation with present, absent and foreign workspace context, `NOBYPASSRLS` verification, and database rejection of a workspace A structure referencing a workspace B student.
+
+No Alembic migration was added; the existing `fee_structures` table, constraints and RLS policies are used unchanged. Obligation materialization remains a separate pending milestone.
 
 ### Phase 4A student management API (23 December 2026)
 

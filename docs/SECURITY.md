@@ -1,7 +1,7 @@
 # DueBoard — Security and Privacy
 
-**Version:** 0.5 (Phase 4A)
-**Status:** Backend authentication/RLS/audit controls, the isolated demo session boundary, the frontend normal/demo mode split, and the workspace-scoped student management API are implemented and tested. Student mutations are capability-gated, RLS-backed, and audited without contact/guardian/note values. The demo remains disabled by default. Live Supabase JWKS and browser sign-in verification remain unavailable because no project credentials exist. Demo business-data APIs and other financial workflows remain later phases.
+**Version:** 0.6 (Phase 4C)
+**Status:** Backend authentication/RLS/audit controls, the isolated demo session boundary, the frontend normal/demo mode split, the workspace-scoped student management API, and the recurring fee-structure management API are implemented and tested. Student and fee-structure mutations are capability-gated, RLS-backed, and audited without student contact/guardian/note values. The demo remains disabled by default. Live Supabase JWKS and browser sign-in verification remain unavailable because no project credentials exist. Demo business-data APIs and other financial workflows remain later phases.
 
 ## 1. Security objectives
 
@@ -81,6 +81,7 @@
 - Membership recursion is avoided with a self-membership policy and minimal `SECURITY DEFINER` helpers with fixed `search_path`, no dynamic SQL, and app-only execution.
 - Demo workspaces are excluded from every membership/role helper and from the self-membership policy. Demo rows are not reachable through ordinary tenant membership or a client-supplied workspace ID.
 - Phase 4A student routes require `VIEW_WORKSPACE` for reads and `MANAGE_STUDENTS` for create/update/archive/restore. Owner/admin/tutor may mutate; viewer is read-only; demo-token authentication is rejected. Foreign-workspace IDs and records return non-enumerating 404s. Audit events store field names/status only, never contact phone/email, guardian details or notes.
+- Phase 4C fee-structure routes require `VIEW_WORKSPACE` for reads and `MANAGE_FEES` for create/update/activate/deactivate. Owner/admin/tutor may mutate; viewer is read-only; demo-token authentication is rejected. Student references are resolved inside the authorized workspace and the composite foreign key rejects cross-workspace links. Foreign-workspace fee-structure IDs return a non-enumerating 404. Updates and lifecycle transitions use row locking; audit events store amount paise, cadence, due day, date range, active flag and changed field names only, with no student PII.
 - `audit_events` is append-only for the runtime role: SELECT/INSERT only, no UPDATE/DELETE/TRUNCATE privileges and no update/delete policies.
 - Migrations use `dueboard_migrator`; seed/reset also runs as the maintenance role. The service-role key is not used for request-scoped authorization.
 - Isolation tests use the actual `dueboard_app` role and cover read, insert, update, delete, context reuse, demo hiding, and all tenant tables.

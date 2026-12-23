@@ -1,6 +1,6 @@
 # DueBoard — Roadmap
 
-**Version:** 0.5
+**Version:** 0.6
 **Last updated:** 23 December 2026
 **Rule:** Status changes only after the acceptance criteria are met by working code and observed checks. A feature is not “done” because it is planned or scaffolded.
 
@@ -12,7 +12,7 @@
 | 1 | Engineering foundation | **Complete** | Phase 0 |
 | 2 | Database and identity | **Complete** — live Supabase verification still unverified | Phase 1 |
 | 3 | Frontend | In progress — shell/auth/routes/workspace flows verified; demo blocked; financial APIs pending | Phase 1, Phase 2 API |
-| 4 | Core financial operations | In progress — student management API and frontend integrated; fees/payments pending | Phase 2, Phase 3 shell |
+| 4 | Core financial operations | In progress — student management API/frontend and fee-structure API implemented; obligations/payments pending | Phase 2, Phase 3 shell |
 | 5 | Reconciliation | Not started | Phase 4 |
 | 6 | AI | Not started | Phase 5, provider credentials |
 | 7 | Notifications and reports | Not started | Phase 4, Phase 5 |
@@ -198,7 +198,7 @@ A Phase 3 authorization/access implementation must not be described as a complet
 
 ## Phase 4 — Core financial operations
 
-**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API; Phase 4B integrates the Students screen with the real API. Fee structures, obligations, payments, totals, reports and other frontend financial workflows remain pending. The phase is not complete.
+**Status:** In progress. Phase 4A implements the workspace-scoped student domain and API; Phase 4B integrates the Students screen with the real API; Phase 4C implements the workspace-scoped recurring fee-structure management API. Obligation materialization, payments, totals, reports and the remaining frontend financial workflows remain pending. The phase is not complete.
 
 **Goal:** Students, fees, obligations, payments, balances, and audit — correct and tested.
 
@@ -206,7 +206,8 @@ A Phase 3 authorization/access implementation must not be described as a complet
 
 - **Phase 4A implemented:** Student list/search/status filters, bounded pagination, get, create, partial update, archive, restore, capability authorization, RLS-backed access, and same-transaction audit events.
 - **Phase 4B implemented:** Functional Students page with search/status/pagination, create/edit dialogs, profile details, archive confirmation/restore, role-aware controls, demo-mode isolation, and real API-backed React Query flows.
-- Fee structures and obligation materialization.
+- **Phase 4C implemented:** Recurring fee-structure list/get/create/partial-update/activate/deactivate API with integer-paise validation, same-workspace student checks, capability authorization, RLS-backed access, row locking for updates/transitions, and same-transaction audit events. Obligation materialization is not implemented.
+- Fee obligation materialization (pending).
 - Obligation listing/filtering, waiver/cancel with audit.
 - Manual payment recording path with `origin = manual`, producing the same allocation/audit/outbox semantics as a confirmed statement match and never labelled as bank-verified.
 - Derived outstanding/paid/overdue calculations and reporting queries.
@@ -219,9 +220,9 @@ A Phase 3 authorization/access implementation must not be described as a complet
 2. Obligation status is derived from posted allocations; no client can set it directly.
 3. Every financial mutation appends an audit event in the same transaction.
 4. Waiver/cancel/reversal append history; nothing is silently rewritten.
-5. Cross-workspace access is denied with tests. **Met for Phase 4A student routes.**
+5. Cross-workspace access is denied with tests. **Met for Phase 4A student routes and Phase 4C fee-structure routes.**
 6. UI totals match server-derived values on seeded data. **Not met; no financial totals UI exists yet. Student management is integrated but exposes no totals.**
-7. No floats appear in storage, schemas, or authoritative arithmetic. **No money fields or arithmetic added in Phase 4A.**
+7. No floats appear in storage, schemas, or authoritative arithmetic. **Met for the Phase 4C fee-structure API: `amount_paise` is strictly validated as a positive BIGINT integer and rejects floats/booleans; no arithmetic is performed.**
 
 ### Phase 4A evidence
 
@@ -243,6 +244,19 @@ A Phase 3 authorization/access implementation must not be described as a complet
 - Viewer roles see records/details but no mutation controls; owner/admin/tutor see mutations. Demo mode shows an honest notice and makes zero student API requests.
 - Frontend tests: 127 Vitest tests and 27 Playwright tests (normal fixture/intercepted API + real-backend demo). Student-specific tests cover contracts, query keys/parameters, loading/empty/error/retry, search/filter/pagination, create, edit/clear, details, archive/restore, viewer/role controls, workspace switching, API failure and demo isolation.
 - Evidence: `docs/evidence/phase4b/`.
+
+### Phase 4C evidence
+
+- `GET|POST /api/v1/workspaces/{workspace_id}/fee-structures`, `GET|PATCH /{fee_structure_id}`, `POST /{fee_structure_id}/activate`, `POST /{fee_structure_id}/deactivate`.
+- List supports `student_id`, `active`/`inactive`/`all` status (default active), bounded pagination (max 100 with defensive offset validation), and stable `created_at`/`id` ordering.
+- Create accepts authoritative integer paise only; floats, booleans, zero, negative, out-of-BIGINT values, invalid cadence/due-day/date values, end-before-start, unknown fields, and injected `workspace_id`/`is_active` are rejected.
+- Partial update preserves omitted fields, permits explicit `null` only for `end_date`, rejects null for required fields, and validates the resulting complete structure including the date range. Updates never rewrite fee obligations.
+- Activations/deactivations are idempotent and audit only real transitions. The current specifications define no active-student precondition for activation, so none is invented; archived students remain eligible for the existing API contract.
+- Owner/admin/tutor manage; viewer reads; unauthenticated and demo-token requests are rejected; foreign-workspace IDs return non-enumerating 404s; forged workspace identifiers cannot authorize access.
+- Every actual mutation appends exactly one audit event in the same transaction with safe state (amount paise, cadence, due day, date range, active flag) and field names only; no student PII. No-ops add no event; audit failure rolls back create/update/activate/deactivate.
+- Updates, activation, and deactivation use `SELECT ... FOR UPDATE`; concurrent repeated transitions produce one logical transition and one audit event.
+- Tests run against the real `dueboard_app` role and verify workspace isolation, missing-context emptiness, non-superuser/NOBYPASSRLS execution, and rejection of a cross-workspace student reference by the composite foreign key.
+- No migration was required; the existing `fee_structures` table, constraints, and RLS policies are used unchanged. `alembic check` reports no drift.
 
 ## Phase 5 — Reconciliation
 
