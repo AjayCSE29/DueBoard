@@ -174,7 +174,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 - [`docs/evidence/phase3/README.md`](evidence/phase3/README.md) with desktop overview/students/workspace/admin settings and mobile overview/More/settings/sign-in screenshots.
 - No document-level overflow at 360/390/desktop across all routes.
 - The Playwright harness uses a test-only Supabase-compatible session and same-origin intercepted identity API; it does not verify live Supabase issuance.
-- CI browser run result is pending; the branch workflow must pass before merge.
+- CI passed on the Phase 3 branch and pull request: [run 51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) (push) and [run 51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) (PR). Frontend ran unit/build/Playwright browser tests; backend remained green through `0003`.
 
 ## Phase 4 — Core financial operations
 

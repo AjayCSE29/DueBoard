@@ -208,7 +208,7 @@ A change is mergeable only when:
 | Demo seed | Complete locally | 6 tests: idempotency, reset scope, production refusal, synthetic data |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
-| CI | Pending Phase 3 run | Backend/Phase 2 remains green; Phase 3 frontend browser job pending |
+| CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
 | Financial workflows | Deferred to Phases 4–8 | — |
 | Frontend shell | Complete locally | 57 Vitest tests, production build |
 | Browser verification | Complete locally | 12 Playwright tests at 360/390/desktop; evidence in `docs/evidence/phase3/` |
@@ -239,7 +239,7 @@ PostgreSQL 16.16 was started with Podman using the committed image/init configur
 
 Known test warning: Starlette's `TestClient` emits a deprecation warning about `httpx` versus `httpx2`. It is third-party and does not fail the suite.
 
-CI: the original Phase 2 push/PR workflows and the authorization-fix push/PR workflows all passed. The fix run applied migrations through `0003_owner_membership`, ran `alembic check`, and executed all 159 tests against PostgreSQL 16.
+CI: the original Phase 2 push/PR workflows and the authorization-fix push/PR workflows all passed. The fix run applied migrations through `0003_owner_membership`, ran `alembic check`, and executed all 159 tests against PostgreSQL 16. The Phase 3 push and PR workflows also passed, including Playwright browser tests (frontend job ~1m8s).
 
 ### Phase 3 execution (23 December 2026)
 

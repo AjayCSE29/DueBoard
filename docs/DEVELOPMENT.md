@@ -202,7 +202,7 @@ Authoritative money is integer paise. The frontend utility `frontend/src/lib/mon
 - **Frontend:** Node 24, `npm ci`, Prettier check, ESLint, TypeScript, Vitest, production build, Playwright Chromium install, and browser tests.
 - **Backend:** Python 3.13, frozen uv sync, PostgreSQL 16 service, local role bootstrap, Ruff format/lint, strict mypy, Alembic upgrade + drift check, pytest with RLS/API integration tests as `dueboard_app`.
 
-CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. Phase 1, Phase 2, and the owner-only membership authorization fix push/PR runs passed. Phase 3 adds Playwright browser tests to the frontend CI job; its results are recorded in the roadmap after the branch run.
+CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. Phase 1, Phase 2, the owner-only membership authorization fix, and Phase 3 push/PR runs passed. Phase 3 CI installs Playwright Chromium and runs the browser suite; backend CI remains green through `0003`.
 
 ## 9. Troubleshooting
 
