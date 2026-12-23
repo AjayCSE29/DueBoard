@@ -16,6 +16,10 @@ ADRs capture choices that are costly to reverse. Each record states context, dec
 | [0010](0010-python-tooling-strictness.md) | Python 3.13, uv, Ruff, and strict mypy | Accepted | 2026-12-23 |
 | [0011](0011-frontend-foundation.md) | React 19 + Vite foundation with deferred routing and tested money formatting | Accepted | 2026-12-23 |
 | [0012](0012-health-errors-request-id.md) | Health, error envelope, request ID, and CORS contract | Accepted | 2026-12-23 |
+| [0013](0013-obligation-lifecycle-vs-settlement.md) | Separate obligation lifecycle from derived settlement | Accepted | 2026-12-23 |
+| [0014](0014-rls-tenant-isolation.md) | RLS with transaction-local workspace context | Accepted | 2026-12-23 |
+| [0015](0015-jwt-verification.md) | JWT verification through Supabase JWKS with PyJWT | Accepted | 2026-12-23 |
+| [0016](0016-composite-workspace-foreign-keys.md) | Composite workspace-aware foreign keys | Accepted | 2026-12-23 |
 
 ## When to add an ADR
 

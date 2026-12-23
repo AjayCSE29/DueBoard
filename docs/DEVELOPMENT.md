@@ -1,7 +1,7 @@
 # DueBoard — Development Environment
 
-**Version:** 0.2 (Phase 1)
-**Status:** Implemented foundation. Product domain features are not present yet.
+**Version:** 0.3 (Phase 2)
+**Status:** Database schema, RLS, Supabase token verification, workspace identity endpoints, demo seed, and audit/outbox helpers are implemented. Financial/product APIs are not present yet.
 
 ## 1. Verified workstation baseline
 
@@ -53,6 +53,8 @@ cd backend
 uv python install 3.13
 uv sync --frozen --python 3.13
 uv run alembic upgrade head
+uv run alembic check
+uv run python -m app.db.seed          # idempotent synthetic demo
 uv run uvicorn app.main:app --reload --port 8000
 ```
 
@@ -80,7 +82,7 @@ npm run dev
 | `dueboard_migrator` | owns the `dueboard` database and schema | Used only by Alembic |
 | `dueboard_app` | runtime API role | `NOBYPASSRLS`; no schema ownership |
 
-The init script grants the app `USAGE` on `public`, DML on existing tables/sequences, and default privileges for future tables created by the migrator. RLS policies and request-scoped context are added in Phase 2.
+The init script grants the app `USAGE` on `public` and default SELECT/INSERT/UPDATE (no DELETE) for future tables; migration `0002_identity_schema` makes grants explicit, revokes DELETE/TRUNCATE and audit updates, enables RLS, and creates the transaction-local context helpers.
 
 Development passwords live in `.env.example` and are intentionally not production credentials. Change them in a deployed environment; never reuse them.
 
@@ -116,6 +118,17 @@ See [`.env.example`](../.env.example). Phase 1 uses:
 | `CORS_ORIGINS` | JSON list of explicit browser origins |
 | `REQUEST_ID_HEADER` | Correlation header, default `X-Request-ID` |
 | `LOG_LEVEL` | Python log level |
+| `SUPABASE_URL` | Project base URL; issuer/JWKS are derived securely |
+| `SUPABASE_JWT_ISSUER` | Optional derived issuer; must match `SUPABASE_URL/auth/v1` |
+| `SUPABASE_JWKS_URL` | Optional derived JWKS; must match the project JWKS path |
+| `SUPABASE_JWT_AUDIENCE` | Default `authenticated` |
+| `SUPABASE_JWKS_TIMEOUT_SECONDS` | Bounded JWKS outbound timeout |
+| `SUPABASE_JWKS_CACHE_SECONDS` | JWKS cache lifetime |
+| `SUPABASE_JWKS_MIN_REFRESH_SECONDS` | Throttle for unknown-key refresh |
+
+Identity is verified with ES256/RS256 Supabase access tokens. The service-role key is not used for
+request authorization. No live Supabase project is configured in the current workspace, so local
+and CI authentication tests use generated keys and mocked JWKS responses.
 
 `.env` is ignored. `VITE_*` values are public by definition; never put a service-role or AI key there. Supabase and AI placeholders remain for later phases and are not read by Phase 1 code except through future configuration.
 
@@ -131,9 +144,13 @@ uv run ruff check .
 uv run mypy app
 uv run pytest -q
 uv run alembic upgrade head
+uv run alembic check
 uv run alembic downgrade base
+uv run alembic upgrade head
 uv run alembic current
 uv run alembic history
+uv run python -m app.db.seed
+uv run python -m app.db.seed --reset
 ```
 
 ### Frontend
@@ -156,10 +173,10 @@ npm run build
 The script requires:
 
 - `uv` and `npm` on `PATH`;
-- a reachable PostgreSQL database and a configured `MIGRATION_DATABASE_URL` (normally from `.env`);
+- a reachable PostgreSQL database with both `DATABASE_URL` (app role) and `MIGRATION_DATABASE_URL` (migrator role) configured, normally from `.env`;
 - no live AI or Supabase credentials.
 
-It runs a frozen backend install, migration upgrade, format/lint/type/test checks, then a clean frontend install, formatting, lint, type-check, tests, and production build. It fails immediately and does not silently skip database checks. It applies the Alembic baseline to the configured development database.
+It runs a frozen backend install, Alembic upgrade + drift check, Ruff, strict mypy, pytest (including RLS/API integration tests as `dueboard_app`), then a clean frontend install and checks. It fails immediately and does not silently skip database checks. It applies migrations to the configured development database.
 
 ## 7. Money formatting boundary
 
@@ -167,12 +184,12 @@ Authoritative money is integer paise. The frontend utility `frontend/src/lib/mon
 
 ## 8. CI
 
-`.github/workflows/ci.yml` runs on pushes to `main`/`phase-1/**` and on pull requests:
+`.github/workflows/ci.yml` runs on pushes to `main`/`phase-*/**` and on pull requests:
 
 - **Frontend:** Node 24, `npm ci`, Prettier check, ESLint, TypeScript, Vitest, production build.
-- **Backend:** Python 3.13, frozen uv sync, PostgreSQL 16 service, local role bootstrap, Ruff format/lint, strict mypy, Alembic upgrade, pytest.
+- **Backend:** Python 3.13, frozen uv sync, PostgreSQL 16 service, local role bootstrap, Ruff format/lint, strict mypy, Alembic upgrade + drift check, pytest with RLS/API integration tests as `dueboard_app`.
 
-CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. A push run and a pull-request run both passed on 23 December 2026.
+CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase, or messaging providers. Phase 1 and Phase 2 push/PR runs both passed; the Phase 2 backend job ran the migration, drift check, and the full test suite against PostgreSQL 16.
 
 ## 9. Troubleshooting
 
@@ -185,9 +202,26 @@ CI uses ephemeral, non-production credentials and never calls DeepSeek, Supabase
 | Readiness returns 503 | Check `DATABASE_URL`, database health, and credentials; logs stay redacted |
 | CORS blocked | Add the exact frontend origin to `CORS_ORIGINS`; wildcards are rejected |
 | Test integration check skipped | `DATABASE_URL` was not configured; `scripts/check.sh` requires it |
+| RLS tests see no rows | Confirm the transaction sets `app.current_user_id` / `app.current_workspace_id` |
+| `new row violates row-level security` on workspace creation | The creator membership may be missing; use the workspace service and current-user context |
+| `MIGRATION_DATABASE_URL` errors | Migrations and seed deliberately use `dueboard_migrator`, never the app role |
 | Frontend cannot load | Node 20+ required; use `npm ci` rather than `npm install` for reproducibility |
 
-## 10. Developer security practices
+## 10. Demo seed/reset
+
+The demo seed is deterministic, synthetic, versioned (`demo.v1`), and uses `is_demo = true`:
+
+```bash
+cd backend
+uv run python -m app.db.seed          # create if absent; no duplicates
+uv run python -m app.db.seed --reset  # recreate only the demo workspace
+```
+
+The command refuses to run when `ENVIRONMENT=production` and requires `MIGRATION_DATABASE_URL`.
+RLS intentionally hides demo rows from ordinary app-role access; public demo authorization will be
+a separate boundary in the frontend phase. Do not expose demo data through the normal tenant path.
+
+## 11. Developer security practices
 
 - Never commit `.env`, tokens, keys, dumps, or real student data.
 - Use synthetic data only.

@@ -1,6 +1,6 @@
 # DueBoard — Roadmap
 
-**Version:** 0.2
+**Version:** 0.3
 **Last updated:** 23 December 2026
 **Rule:** Status changes only after the acceptance criteria are met by working code and observed checks. A feature is not “done” because it is planned or scaffolded.
 
@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 0 | Re-scaffold the project plan | **Complete** (documentation) | — |
 | 1 | Engineering foundation | **Complete** | Phase 0 |
-| 2 | Database and identity | Not started | Phase 1 |
+| 2 | Database and identity | **Complete** — live Supabase verification still unverified | Phase 1 |
 | 3 | Frontend | Not started | Phase 1, Phase 2 API |
 | 4 | Core financial operations | Not started | Phase 2, Phase 3 shell |
 | 5 | Reconciliation | Not started | Phase 4 |
@@ -94,26 +94,44 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 ## Phase 2 — Database and identity
 
+**Status:** Complete locally and in CI. Live Supabase JWKS verification was not possible because no project credentials exist and remains an explicit limitation.
 **Goal:** Workspace-scoped, authenticated, tenant-isolated persistence.
 
-### Work
+### Work completed
 
-- Alembic baseline: workspaces, memberships, students, fee structures, obligations, imports, transactions, candidates, allocations, receipts, reminders, audit, outbox, agent runs, idempotency.
-- Constraints, indexes, and RLS policies from `DATA_MODEL.md`.
-- Supabase JWT verification via JWKS in the API; membership resolution and role capabilities.
-- Request-scoped `SET LOCAL` context and a non-bypass app role.
-- Demo workspace seed (synthetic, versioned, resettable, labelled).
-- Audit helper and outbox helper.
+- `0002_identity_schema` migration: all 16 tables, composite workspace foreign keys, constraints, partial indexes, derived `fee_obligation_balances` view, RLS on every table, append-only audit privileges, and explicit app grants.
+- Separate `dueboard_migrator` (schema owner) and `dueboard_app` (non-owner, `NOBYPASSRLS`, no delete/schema creation) roles.
+- PyJWT + `cryptography` JWKS verifier for ES256/RS256 with issuer/audience/expiry/`nbf`/subject checks, bounded cache/timeout, rotation handling, and no service-role auth path.
+- Identity endpoints: `GET /me`, `GET /me/workspaces`, `GET /workspaces/{id}`, `POST /workspaces`.
+- Membership resolution, role capability matrix, transaction-local `app.current_user_id`/`app.current_workspace_id`.
+- Deterministic synthetic demo seed/reset (`demo.v1`), hidden from ordinary app-role access.
+- Audit and outbox helpers with workspace-context enforcement, sensitive-key rejection, advisory-locked audit sequence, and caller transaction semantics.
+- 151 backend tests, including 76 RLS tests as the app role and 23 mocked JWKS security tests.
+
+### Work not completed in Phase 2
+
+- Live Supabase JWKS verification (no configured project).
+- Member invitation/removal endpoints.
+- Any financial/product API, worker consumer, or frontend product screen.
 
 ### Acceptance criteria
 
-1. Migrations apply cleanly to an empty database and downgrade one revision where practical.
-2. Two workspaces are seeded; API and RLS isolation tests pass for each resource type implemented so far.
-3. Token verification rejects wrong issuer/audience/signature/expiry/algorithm.
-4. A client-provided workspace ID cannot override membership.
-5. Demo data is synthetic and visibly labelled; demo does not touch real workspaces.
-6. RLS is enabled on every workspace-scoped table, verified by introspection.
-7. Service-role key is not used for request-scoped authorization.
+1. Migrations apply cleanly to an empty database and downgrade where practical. **Met locally.**
+2. Two workspaces are seeded; API and RLS isolation tests pass for each implemented resource. **Met locally.**
+3. Token verification rejects wrong issuer/audience/signature/expiry/algorithm. **Met with mocked JWKS; live Supabase not verified.**
+4. A client-provided workspace ID cannot override membership. **Met (API and RLS tests).**
+5. Demo data is synthetic and visibly labelled; demo does not touch real workspaces. **Met locally.**
+6. RLS is enabled on every workspace-scoped table, verified by introspection. **Met (16/16 tables).**
+7. Service-role key is not used for request-scoped authorization. **Met by design and configuration; no service-role credential is present.**
+8. Live Supabase JWKS verification. **Not performed; explicit gap.**
+
+### Verification evidence
+
+- Clean PostgreSQL 16 database: `0002_identity_schema` upgrade, downgrade to base, and re-upgrade passed; `alembic check` reports no drift.
+- 151 backend tests passed locally; RLS tests always use `dueboard_app`.
+- Role introspection: app role is non-owner, `rolbypassrls = false`, no schema-create/DELETE/audit-UPDATE/TRUNCATE privileges.
+- JWT: 23 tests cover ES256/RS256 and all required negative cases using generated keys and mocked JWKS.
+- CI passed on the Phase 2 branch and pull request: [run 51297246688](https://github.com/AjayCSE29/DueBoard/actions/runs/51297246688). Frontend and backend jobs passed; backend ran migration, drift check, and the full suite against PostgreSQL 16.
 
 ## Phase 3 — Frontend
 
@@ -307,23 +325,24 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 | Dependency | Needed by | Status |
 |---|---|---|
-| GitHub Actions enabled | Phase 1 | Repo exists; workflows not created |
-| Supabase project (URL, anon key, JWKS, DB URLs) | Phase 2 | Not provisioned |
-| Supabase service-role key (server only) | Phase 2 seeding/migrations/storage | Not configured |
+| GitHub Actions enabled | Phase 1 | Active; Phase 1 and 2 push/PR runs passed |
+| Supabase project (URL, anon key, JWKS, DB URLs) | Phase 2 | Not provisioned; verifier tested with mocked JWKS only |
+| Supabase service-role key (server only) | Later storage/operations | Not configured; never used for request authorization |
 | Private storage bucket | Phase 5 | Not provisioned |
 | Vercel project | Phase 9 | Not linked |
 | Railway project (API + worker) | Phase 9 | Not linked |
 | Token Factory API key + model | Phase 6 | Key present in local agent config; **must be moved to server secret store, never committed** |
-| Demo seed data | Phase 2 | Not created |
+| Demo seed data | Phase 2 | Created deterministically (`demo.v1`); hidden from ordinary app access |
 
 ## Open uncertainties
 
-1. Partial-payment confirmation semantics: the model supports allocation amounts, but MVP UX may require full or explicit partial allocation. Decide in Phase 4/5 with tests.
+1. Partial-payment semantics: the MVP allocates a whole transaction to one obligation; splitting one transaction across obligations is deferred and requires a schema ADR. Phase 4/5 implement the workflow with tests.
 2. Bank CSV format coverage: start with a documented generic column mapping; do not claim universal bank support.
 3. Supabase plan/database version and pooling behavior; confirm when provisioned.
 4. Railway runtime limits and worker scaling; confirm before Phase 9.
-5. Whether audit hash chaining is P1 or promoted earlier; append-only audit remains P0.
+5. Audit hash chaining remains a later-phase decision; append-only audit and per-workspace sequencing are implemented.
 6. Real tutor validation of the reconciliation pain point is still a hypothesis.
+7. Live Supabase JWKS behavior and asymmetric signing must be verified before production.
 
 ## Definition of done for the MVP
 

@@ -1,7 +1,7 @@
 # DueBoard — Data Model
 
-**Version:** 0.1 (Phase 0 design)
-**Status:** Logical and physical target model. No tables exist until Phase 2 migrations are implemented and verified.
+**Version:** 0.3 (Phase 2 implemented)
+**Status:** Implemented by Alembic revision `0002_identity_schema` and verified against PostgreSQL 16. Settlement is derived; see ADR 0013. RLS and composite tenant foreign keys are in place.
 
 ## 1. Conventions
 
@@ -42,7 +42,8 @@ workspaces ─┬─< workspace_members
 | `timezone` | TEXT | NOT NULL, default `Asia/Kolkata`, validated IANA |
 | `currency` | TEXT | NOT NULL, default `INR`, `CHECK (currency = 'INR')` for MVP |
 | `is_demo` | BOOLEAN | NOT NULL DEFAULT false |
-| `demo_seed_version` | TEXT | NULL; set for synthetic workspaces |
+| `demo_seed_version` | TEXT | NULL; required when `is_demo = true` |
+| `created_by` | UUID | NOT NULL; verified Supabase `sub` of the creator |
 | `created_at` | timestamptz | NOT NULL |
 | `updated_at` | timestamptz | NOT NULL |
 
@@ -57,6 +58,7 @@ Demo workspaces are isolated rows with `is_demo = true`; they are not shared wit
 | `user_id` | UUID | NOT NULL; Supabase `sub` |
 | `role` | TEXT | NOT NULL, `CHECK (role IN ('owner','admin','tutor','viewer'))` |
 | `created_at` | timestamptz | NOT NULL |
+| `updated_at` | timestamptz | NOT NULL |
 
 Unique: `(workspace_id, user_id)`. Index: `(user_id)`.
 
@@ -110,13 +112,28 @@ Index: `(workspace_id, student_id, is_active)`. `custom` cadence requires an exp
 | `period_end` | DATE | NOT NULL, `CHECK (period_end >= period_start)` |
 | `due_date` | DATE | NOT NULL |
 | `amount_paise` | BIGINT | NOT NULL, `CHECK (amount_paise > 0)` |
-| `status` | TEXT | NOT NULL DEFAULT `pending`, `CHECK (status IN ('pending','partially_paid','paid','waived','cancelled'))` |
-| `waived_reason` | TEXT | NULL |
+| `lifecycle_status` | TEXT | NOT NULL DEFAULT `active`, `CHECK (lifecycle_status IN ('active','waived','cancelled'))` |
+| `waived_reason` | TEXT | Required when waived; prohibited otherwise |
 | `created_at`, `updated_at` | timestamptz | NOT NULL |
 
-Unique: `(workspace_id, student_id, period_start, period_end, fee_structure_id)` using `NULLS NOT DISTINCT` semantics or a partial unique index for ad-hoc rows. Index: `(workspace_id, status, due_date)`, `(workspace_id, student_id, due_date)`.
+Composite unique key: `(workspace_id, id)` for tenant-aware children.
 
-Status is derived from confirmed allocations plus explicit waiver/cancel actions, never set directly from a candidate suggestion. `amount_paid_paise` is not stored; it is computed as `SUM(payment_allocations.amount_paise)` for active allocations. This avoids drift.
+Partial unique indexes avoid nullable-column ambiguity:
+
+- Ad-hoc obligations: `(workspace_id, student_id, period_start, period_end) WHERE fee_structure_id IS NULL`
+- Structured obligations: `(workspace_id, student_id, fee_structure_id, period_start, period_end) WHERE fee_structure_id IS NOT NULL`
+
+Index: `(workspace_id, lifecycle_status, due_date)`, `(workspace_id, student_id, due_date)`.
+
+**No settlement status is stored.** Settlement is derived in the `fee_obligation_balances` view from posted allocations:
+
+| View field | Derivation |
+|---|---|
+| `paid_paise` | `SUM(payment_allocations.amount_paise)` where allocation status is `posted` |
+| `outstanding_paise` | `fee_obligations.amount_paise - paid_paise` |
+| `settlement_status` | `pending`, `partially_paid`, or `paid`; lifecycle `waived`/`cancelled` overrides |
+
+The view uses `security_invoker = true`, so its base tables remain subject to the caller's RLS context. A candidate suggestion never changes lifecycle or settlement state. See ADR 0013.
 
 ### 3.6 `statement_imports`
 
@@ -254,7 +271,17 @@ Unique: `(workspace_id, receipt_number)`. Issuance is idempotent per allocation.
 | `marked_sent_at` | timestamptz | NULL |
 | `provider_message_id` | TEXT | NULL; only if a real provider is integrated in a later phase |
 
-`reminder_obligations`: `(reminder_id UUID FK, obligation_id UUID FK)`, PK `(reminder_id, obligation_id)`, both workspace-consistent.
+### 3.11.1 `reminder_obligations`
+
+| Column | Type | Constraints |
+|---|---|---|
+| `id` | UUID | PK |
+| `workspace_id` | UUID | NOT NULL, FK → workspaces |
+| `reminder_id` | UUID | NOT NULL, composite FK → reminders |
+| `obligation_id` | UUID | NOT NULL, composite FK → fee_obligations |
+| `created_at` | timestamptz | NOT NULL |
+
+Unique: `(workspace_id, reminder_id, obligation_id)`. Both parent references are composite and must belong to the same workspace. The association is a first-class workspace-scoped table for RLS.
 
 Status never implies delivery. Without a verified provider, `marked_sent_by_user` is a human claim and is labelled as such.
 
@@ -274,14 +301,12 @@ Append-only. No update/delete for application roles.
 | `entity_id` | UUID | NOT NULL |
 | `before_state` | JSONB | NULL; safe state snapshot |
 | `after_state` | JSONB | NULL |
-| `metadata` | JSONB | NULL; no secrets or full statements |
-| `prev_hash` | TEXT | NULL; Phase 8 hash chain |
-| `entry_hash` | TEXT | NULL; Phase 8 hash chain |
+| `metadata` | JSONB | NULL; denied sensitive keys, bounded size, no secrets or full statements |
 | `created_at` | timestamptz | NOT NULL |
 
 Unique: `(workspace_id, sequence)`. Index: `(workspace_id, created_at DESC)`, `(workspace_id, entity_type, entity_id)`.
 
-`sequence` is allocated while holding a per-workspace lock (workspace row `FOR UPDATE` or a PostgreSQL advisory lock keyed by workspace) so concurrent mutations cannot duplicate a sequence. This also provides the deterministic order required by the Phase 8 hash chain.
+`sequence` is allocated under a per-workspace PostgreSQL advisory lock, then `MAX(sequence) + 1`, so concurrent inserts cannot duplicate a sequence. The runtime role has SELECT/INSERT only; UPDATE, DELETE, and TRUNCATE are revoked and no update/delete policies exist. A reusable helper checks workspace context and actor identity, and rejects sensitive metadata keys and oversized payloads. A hash chain is **not implemented yet** (Phase 8).
 
 Audit rows are written in the same transaction as the mutation. Reversals and corrections append new events; history is never silently rewritten.
 
@@ -346,31 +371,39 @@ PK: `(workspace_id, key)`. A repeated key with a different `request_hash` is rej
 - Unmatched counts are over committed imports and non-terminal transactions.
 - Reporting may use database views, but views are read-only and must apply workspace scoping.
 
-## 5. Row Level Security
+## 5. Row Level Security (implemented)
 
-- RLS enabled on every workspace-scoped table.
-- For tables with a `workspace_id` column, policies require `workspace_id = current_setting('app.current_workspace_id')::uuid` and membership of `app.current_user_id`.
-- `workspaces` is scoped by its `id`; only members can read a workspace row, and only owners may update it.
-- `workspace_members` permits reading members of workspaces the user belongs to; membership writes are additionally checked by the API and restricted to owners. A member may read their own membership row.
-- `workspace_members` and `workspaces` must not become an authorization bypass: the API still resolves membership before setting workspace context.
-- `dueboard_app` has `NOBYPASSRLS`. Tests must connect as this role, set context, and prove a foreign workspace is invisible.
-- Migrations use `dueboard_migrator`. The Supabase service-role key is not used for tenant-scoped request handling.
+- RLS is enabled on all 16 business tables. The app role is `dueboard_app`, which is **not** the table owner and has `NOBYPASSRLS`.
+- Request transactions set `app.current_user_id` and, after membership resolution, `app.current_workspace_id` with `set_config(..., true)`. Missing context returns no rows.
+- Helper functions:
+  - `app.current_user_id()` and `app.current_workspace_id()` read transaction-local settings;
+  - `app.is_workspace_member`, `app.has_workspace_role`, `app.is_workspace_creator`, and `app.is_demo_workspace` are `SECURITY DEFINER` with fixed `search_path = pg_catalog`, fully qualified tables, typed parameters, no dynamic SQL, and no broad grants.
+- For tenant tables, SELECT requires `workspace_id = app.current_workspace_id()` and membership via the helper. INSERT/UPDATE require membership plus `owner`, `admin`, or `tutor`.
+- `workspaces` is scoped by `id`; creators may insert non-demo workspaces, owners may update them, and no role can delete them in Phase 2.
+- `workspace_members` permits reading one's own membership even before workspace context, plus owner/admin visibility within workspace context. A creator may insert their own initial `owner` membership; admin/owner rules prevent arbitrary escalation.
+- Demo workspaces are excluded by every helper and by the self-membership policy. Ordinary tenant membership cannot read demo rows.
+- Triggers reject changes to `workspace_id`, `workspaces.created_by`, and `workspaces.is_demo`.
+- `audit_events` has no update/delete policies and no UPDATE/DELETE/TRUNCATE privileges for the app role.
+- Migrations run as `dueboard_migrator`. The service-role key is not used for tenant-scoped request handling. Supabase `anon`/`authenticated` access to these tables is revoked if those roles exist.
+- Tests connect as the real `dueboard_app` role; the migration role is not used to claim RLS success.
 
 ## 6. Invariants and their tests
 
 | Invariant | Verification |
 |---|---|
 | Money stored as integer paise, positive where required | Schema constraints + boundary tests (0, 1, max safe) |
-| Suggestion ≠ confirmation | Candidate creation leaves transaction/obligation statuses unchanged |
-| One allocation per transaction | Unique constraint + concurrent confirm test |
-| No over-allocation | Row lock + derived sum check under concurrency |
-| Confirm creates allocation + audit atomically | Transaction rollback test |
-| Repeat confirmation is idempotent | Duplicate request test with same key and different key |
-| Receipt only from confirmed allocation | Negative test |
-| Re-import does not duplicate | Same checksum rejection + fingerprint review test |
-| Cross-workspace isolation | API and RLS tests |
-| Audit append-only | Permission/update/delete denial test |
-| Reminder not claimed delivered | State transition test |
+| Suggestion ≠ confirmation | Candidate creation leaves lifecycle/settlement unchanged; enforced by schema boundary (Phase 5) |
+| One allocation per transaction | Unique constraint verified; concurrent confirm test lands Phase 5 |
+| No over-allocation | Service-level lock required in Phase 4/5; not yet implemented |
+| Confirm creates allocation + audit atomically | Phase 5 |
+| Repeat confirmation is idempotent | Schema uniqueness in place; endpoint tests Phase 5 |
+| Receipt only from confirmed allocation | Schema FK/unique in place; workflow Phase 7 |
+| Re-import does not duplicate | Checksum unique + fingerprint indexes verified; import workflow Phase 5 |
+| Cross-workspace isolation | API and RLS tests (Phase 2) |
+| Audit append-only | Permission and RLS denial tests (Phase 2) |
+| Audit sequence monotonic | Advisory-lock helper + uniqueness test (Phase 2) |
+| Cross-tenant parent links rejected | Composite FK tests (Phase 2) |
+| Reminder not claimed delivered | Schema status model only; workflow Phase 7 |
 
 ## 7. Migration and evolution rules
 

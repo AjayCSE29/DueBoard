@@ -4,7 +4,11 @@ from typing import cast
 
 from fastapi import Request
 
-from app.db.database import DatabaseHealthChecker
+from app.db.database import Database, DatabaseHealthChecker
+
+
+def get_database(request: Request) -> Database:
+    return cast(Database, request.app.state.database)
 
 
 def get_database_health(request: Request) -> DatabaseHealthChecker:

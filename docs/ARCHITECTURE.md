@@ -1,7 +1,7 @@
 # DueBoard — Architecture
 
-**Version:** 0.2 (Phase 1)
-**Status:** Phase 1 foundation is implemented: frontend boot shell, FastAPI application, typed configuration, database module, health endpoints, request IDs, error envelope, PostgreSQL development roles, and an empty Alembic baseline. Domain, authentication, and reconciliation sections remain target architecture for later phases. See [`ROADMAP.md`](ROADMAP.md).
+**Version:** 0.3 (Phase 2)
+**Status:** Phase 2 foundation is implemented: all 16 workspace-scoped tables, composite tenant foreign keys, derived settlement view, RLS and append-only audit permissions, Supabase JWKS authentication, workspace membership/capability authorization, identity endpoints, demo seed, and audit/outbox helpers. Financial workflows, imports, reconciliation, AI runtime, and frontend product screens remain later phases. See [`ROADMAP.md`](ROADMAP.md).
 
 ## 1. Principles
 
@@ -57,15 +57,35 @@ DueBoard/
     app/
       api/
         health.py      /health/live and /health/ready
-        v1/router.py   versioned router; no domain routes yet
+        v1/identity.py me, memberships, workspace access/creation
+      auth/
+        jwt.py         JWKS verification, cache, key rotation
+        dependencies.py bearer/current-user dependencies
       core/
         config.py      typed settings and startup validation
         errors.py      error envelope and handlers
+        safety.py      audit/outbox payload safety checks
         middleware.py  request ID generation/propagation
         request_context.py
       db/
+        base.py        declarative Base and mixins
+        models.py      complete model registry
+        context.py     transaction-local RLS context
         database.py    lazy engine, sessions, connectivity check
-        migrations/    Alembic env and empty 0001 baseline
+        seed.py        idempotent synthetic demo seed/reset
+        migrations/    0001 baseline, 0002 identity schema + RLS
+      domain/
+        identity/      workspaces, memberships, capabilities, service
+        students/      student model
+        fees/          structures, obligations, lifecycle model
+        imports/       statement imports and imported transactions
+        reconciliation/ candidates
+        payments/      allocations and receipts
+        notifications/ reminders and reminder obligations
+        audit/         append-only event model + helper
+        outbox/        outbox model + helper
+        ai/            agent-run metadata model
+        idempotency/   idempotency key model
       main.py          create_app and Uvicorn entry point
     tests/
   compose.yaml         PostgreSQL 16 with migration/app roles
@@ -79,17 +99,19 @@ Planned additions (not present yet):
 
 ```
 backend/app/
-  domain/              identity, students, fees, payments, imports, reconciliation,
-                       notifications, reporting, audit, ai
-  services/            cross-repository orchestration
-  repositories/        typed SQLAlchemy persistence
-  integrations/        Supabase, AI provider, storage, messaging link builder
+  services/            cross-repository orchestration for financial workflows
+  repositories/        typed persistence for reporting and imports
+  integrations/        AI provider, storage, messaging link builder
   worker/              outbox consumer
 frontend/src/
   app/                 router, providers, layouts
   components/          design-system and shared UI
   features/            product screens
 ```
+
+Phase 2 adds database models and the identity boundary only. Student, fee, import, payment,
+statement parsing, reconciliation, AI, and notification **APIs do not exist yet**; their tables
+exist to lock constraints and isolation before workflows are implemented.
 
 ### Module boundaries
 
@@ -116,7 +138,7 @@ Rules:
 
 ## 4. Backend architecture
 
-### 4.0 Implemented foundation (Phase 1)
+### 4.0 Implemented foundation (Phases 1–2)
 
 - `core/config.py` loads typed settings with pydantic-settings, validates PostgreSQL URLs and explicit CORS origins, and requires `DATABASE_URL` in production.
 - `db/database.py` lazily creates a SQLAlchemy 2 engine, exposes a session factory, checks connectivity with `SELECT 1`, applies a connect timeout, and wraps failures in `DatabaseUnavailableError`.
@@ -124,7 +146,10 @@ Rules:
 - `core/middleware.py` generates or safely accepts a request ID and returns it in the configured response header.
 - `core/errors.py` provides one envelope (`code`, `message`, `request_id`, optional safe field details) for controlled, validation, HTTP, and unexpected errors. Unexpected error responses do not include exception text or stack traces.
 - `main.py` configures CORS from environment settings, installs middleware and handlers, and disables docs in production.
-- No authentication, RLS policy, domain table, or financial endpoint exists yet.
+- `auth/` verifies Supabase ES256/RS256 access tokens with cached JWKS, required claims, subject UUID validation, and bounded refresh/timeout. Identity endpoints receive only a verified user UUID.
+- `domain/identity/` resolves memberships and capabilities and implements `/api/v1/me`, `/me/workspaces`, workspace access, and atomic workspace creation with the creator's owner membership.
+- Migration `0002_identity_schema` creates all 16 tables, composite workspace foreign keys, the derived settlement view, RLS on every table, append-only audit permissions, and explicit app-role grants.
+- Demo seed/reset and audit/outbox helpers exist. No financial/product API or AI/notification workflow exists yet.
 
 ### 4.1 Layers
 
@@ -136,49 +161,42 @@ Rules:
 
 ### 4.2 Request lifecycle
 
-**Phase 1 (implemented subset):**
+**Implemented through Phase 2:**
 
 ```
 Request
   → request ID validation/generation + context
   → CORS middleware
+  → JWT verification against cached Supabase JWKS (ES256/RS256, iss/aud/exp/sub)
+  → verified AuthenticatedUser(user_id)
+  → transaction begins; SET LOCAL app.current_user_id
+  → membership lookup in PostgreSQL (self-membership RLS policy)
+  → SET LOCAL app.current_workspace_id
+  → capability check for the requested operation
   → Pydantic input validation
-  → route handler (health only today)
+  → route/service/repository work inside the same transaction
   → response header with request ID
-  → consistent error envelope on failure
-```
-
-**Target after Phase 2:**
-
-```
-Request
-  → request ID + structured metadata logging
-  → JWT verification (JWKS cache, iss/aud/exp/alg allow-list)
-  → user identity (sub)
-  → workspace membership lookup (DB)
-  → role/capability check
-  → Pydantic input validation
-  → service transaction (SET LOCAL app.current_user_id, app.current_workspace_id)
-  → repository/domain work
-  → audit/outbox append where required
-  → Pydantic response
   → error envelope on failure
+  → commit or rollback; transaction-local context disappears
 ```
 
-The verified JWT and membership record will be the only authorization inputs. A workspace ID in the path is validated against membership; a workspace ID in a body/header is ignored for authorization. API authorization is authoritative; RLS is defense in depth.
+Public health endpoints bypass authentication by design. Identity endpoints are
+`GET /api/v1/me`, `GET /api/v1/me/workspaces`, `GET /api/v1/workspaces/{id}`, and
+`POST /api/v1/workspaces`. The verified JWT subject and database membership record are the only
+authorization inputs. A workspace ID in the path is validated against membership; header/body
+workspace IDs never grant access. API authorization is authoritative; RLS is defense in depth.
 
-### 4.3 Database access and RLS (Phase 2 target)
+### 4.3 Database access and RLS (implemented)
 
-The local roles exist now; request-scoped context and policies do not.
-
-- The API will connect as `dueboard_app`: `NOBYPASSRLS`. Every request transaction sets `app.current_user_id` and `app.current_workspace_id` with `SET LOCAL`.
-- RLS policies will allow rows only when `workspace_id` matches `app.current_workspace_id` and the user is a member. Policies are tested directly with a non-bypass role.
-- Migrations and seeding use a separate `dueboard_migrator` role. The Supabase service-role key is server-only and never used for ordinary request scoping.
-- The worker will use a dedicated role with narrowly scoped access to outbox and the tables it must process.
+- The API connects as `dueboard_app`: non-owner, `NOBYPASSRLS`, no schema creation, no delete privileges. Every request transaction sets `app.current_user_id` and `app.current_workspace_id` with transaction-local `set_config`.
+- RLS is enabled on all 16 business tables. Tenant reads require the current workspace and membership; writes additionally require `owner`, `admin`, or `tutor`. Demo workspaces are excluded by membership helpers.
+- Membership recursion is avoided with a self-membership policy and fixed-search-path `SECURITY DEFINER` helpers; see ADR 0014.
+- Migrations and seeding use `dueboard_migrator`. The Supabase service-role key is server-only and never used for ordinary request scoping.
+- The worker role is not implemented yet; the outbox table and helper exist, but no consumer runs in Phase 2.
 
 ### 4.4 Financial state machine
 
-**Fee obligation:** `pending → partially_paid → paid`, with `waived`/`cancelled` terminal paths. Transitions are derived from confirmed allocation totals, never set directly by a client.
+**Fee obligation:** persist lifecycle `active → waived/cancelled`; derive settlement `pending → partially_paid → paid` from posted allocations in the `fee_obligation_balances` view. No settlement status column exists. See ADR 0013.
 
 **Reconciliation candidate:** `suggested`/`needs_review` are advisory; only human action moves to `confirmed` or `rejected`. `duplicate_or_already_allocated` is a terminal/observational state for a transaction that cannot be allocated again.
 
@@ -186,15 +204,16 @@ The local roles exist now; request-scoped context and policies do not.
 
 ### 4.5 Idempotency
 
-- Confirm/reject endpoints require an `Idempotency-Key` header (or an equivalent unique request token) scoped to workspace.
-- The idempotency record is written in the same transaction as the mutation. A repeat returns the stored outcome.
-- Database uniqueness on allocation per transaction is the final guard against races.
-- Import commit uses an import ID plus terminal status to prevent double commit.
+- The `idempotency_keys` table and unique allocation constraints exist in Phase 2.
+- Confirm/reject endpoints arrive in Phase 5 and will require an `Idempotency-Key` scoped to the workspace, written in the same transaction as the mutation.
+- Database uniqueness on allocation per transaction is the final guard.
+- Import commit will use an import ID plus terminal status to prevent double commit.
 
-### 4.6 Background worker and outbox
+### 4.6 Background worker and outbox (Phase 7 target)
 
-- Domain transactions append `outbox_events` in the same commit as the state change.
-- A separate Railway worker polls with `FOR UPDATE SKIP LOCKED`, processes idempotently, marks published, and records failures/attempts.
+- Phase 2 implements the `outbox_events` table and a transaction-joining insertion helper only. No event is published or processed.
+- Domain transactions will append `outbox_events` in the same commit as the state change.
+- A separate Railway worker will poll with `FOR UPDATE SKIP LOCKED`, process idempotently, mark published, and record failures/attempts.
 - No Kafka or Valkey in the MVP. The outbox table is the queue.
 - Receipt issuance may be synchronous or worker-driven, but is always derived from a confirmed allocation and is idempotent.
 - Reminder “link opened” is a user action, not a delivery event.

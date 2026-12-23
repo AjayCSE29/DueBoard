@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - "phase-1/**"
+      - "phase-*/**"
   pull_request:
   workflow_dispatch:
 
@@ -119,5 +119,6 @@ jobs:
           CORS_ORIGINS: '["http://localhost:5173"]'
         run: |
           uv run alembic upgrade head
+          uv run alembic check
           uv run pytest -q
           uv run alembic current
