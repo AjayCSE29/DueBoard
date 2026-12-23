@@ -137,7 +137,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 ## Phase 3 — Frontend
 
-**Status:** In progress — shell, authentication, routes, workspace selection/creation, role-aware settings/membership, shared design system, and browser verification are complete. Public demo entry remains blocked. ADR 0019 proposes a secure demo authorization boundary, but it is unimplemented and the full confirmation/receipt journey depends on Phase 5/7 APIs. The phase is not marked complete.
+**Status:** In progress — shell, authentication, routes, workspace selection/creation, role-aware settings/membership, shared design system, and browser verification are complete. Public demo entry remains blocked. ADR 0019 now refines the proposed demo authorization boundary, but it is unimplemented and requires security review. The demo authorization/access part belongs to Phase 3 closeout; the complete reconcile → confirm → receipt journey belongs to Phase 5/7/9. The phase is not marked complete.
 **Goal:** The design system and navigable application shell, wired to real endpoints as they land.
 
 ### Work completed
@@ -153,7 +153,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 
 ### Work not completed / blocked
 
-- Public demo entry: the backend seed is hidden by RLS and has no safe public demo authorization API. No bypass or fake demo data path was created. The sign-in screen states the limitation. A proposed boundary is documented in ADR 0019; it is **not implemented** and requires Phase 5/7 financial APIs for the full confirmation/receipt journey.
+- Public demo entry: the backend seed is hidden by RLS and has no safe public demo authorization API. No bypass or fake demo data path was created. The sign-in screen states the limitation. ADR 0019 is a refined, unimplemented proposal requiring security review. Demo authorization/isolated access is a Phase 3 closeout item; the full confirmation/receipt journey is owned by Phase 5/7/9.
 - Financial Overview totals, students, fee ledger, reconciliation, reminders and reports: backend APIs do not exist yet.
 - Workspace settings editing: no update endpoint exists.
 - Live Supabase sign-in/browser verification: no project credentials exist; Playwright uses a test-only session and intercepted API.
@@ -165,7 +165,8 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 3. Money and status formatting are centralized and tested. **Met.**
 4. Loading, empty, error, and pending states exist; success states are limited to real workspace/member data. **Met for available data.**
 5. Primary flows are keyboard operable with focus/visible focus and dialog Escape. **Met (basic Playwright + component tests).**
-6. Demo is unmistakably labelled synthetic and works end to end. **Not met — ADR 0019 proposes a demo session boundary, but it is unimplemented and the backend confirmation/receipt APIs are still missing.**
+6a. Demo authorization and isolated synthetic workspace access are implemented, labelled synthetic, and expose no real tenant data. **Not met — ADR 0019 is a proposed design; no implementation.**
+6b. The full demo journey (import → reconcile → confirm → balance → receipt) works through real domain services. **Owned by Phase 5/7/9; not a Phase 3 deliverable.**
 7. Visual direction follows `AGENTS.md`; no gradients/glassmorphism/generic AI dashboard styling. **Implemented and captured in screenshots; no formal human visual sign-off.**
 8. Screens are exercised in a real browser. **Met (12 Playwright tests).**
 
@@ -175,6 +176,19 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 - No document-level overflow at 360/390/desktop across all routes.
 - The Playwright harness uses a test-only Supabase-compatible session and same-origin intercepted identity API; it does not verify live Supabase issuance.
 - CI passed on the Phase 3 branch and pull request: [run 51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) (push) and [run 51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) (PR). Frontend ran unit/build/Playwright browser tests; backend remained green through `0003`.
+
+### Demo phase ownership
+
+The original “demo works end to end” criterion is split:
+
+| Demo capability | Owner |
+|---|---|
+| Server-issued demo session, token binding, isolated synthetic workspace, synthetic banner, expiry/revocation, cleanup | Phase 3 closeout (after ADR 0019 security approval) |
+| Statement import and reconciliation confirmation/allocation/balance | Phase 5 |
+| Receipt derived from confirmed synthetic allocation | Phase 7 |
+| Abuse/load/security verification and public enablement | Phase 8/9 |
+
+A Phase 3 authorization/access implementation must not be described as a complete demo. The complete demo remains unavailable until Phase 5/7 APIs exist and are verified.
 
 ## Phase 4 — Core financial operations
 
@@ -352,7 +366,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 | Railway project (API + worker) | Phase 9 | Not linked |
 | Token Factory API key + model | Phase 6 | Key present in local agent config; **must be moved to server secret store, never committed** |
 | Demo seed data | Phase 2 | Created deterministically (`demo.v1`); hidden from ordinary app access |
-| Demo authorization boundary | Phase 5/7 integrated follow-up | ADR 0019 proposed; not implemented, no live Supabase project required |
+| Demo authorization boundary | Phase 3 closeout + Phase 5/7/9 journey | ADR 0019 refined proposal; security review required; not implemented; no live Supabase project required for demo access |
 
 ## Open uncertainties
 

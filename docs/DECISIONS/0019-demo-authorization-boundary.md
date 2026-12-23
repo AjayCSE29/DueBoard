@@ -1,397 +1,497 @@
 # ADR 0019 — Secure public-demo authorization boundary
 
-- **Status:** Proposed for review
-- **Date:** 2026-12-23
+- **Status:** Proposed for security review
+- **Date:** 2026-12-23 (refined)
 - **Decision owners:** Engineering / security review
 - **Related:** ADR 0014, ADR 0017, ADR 0018
-- **Affects:** Phase 3 demo closeout, Phase 5 reconciliation APIs, Phase 7 receipts, Phase 9 public demo
+- **Affects:** Phase 3 demo closeout, Phase 5 reconciliation APIs, Phase 7 receipts, Phase 8 security verification, Phase 9 public deployment
+- **Implementation status:** Not implemented. This ADR changes no production code, migration, RLS policy, or demo exposure.
 
 ## 1. Executive decision
 
-Use a **server-issued, opaque, short-lived demo session credential bound to a per-session synthetic workspace**, with a **separate demo authentication dependency, explicit demo-only API namespace, and additive demo RLS policies**.
+Use a **server-issued opaque demo session token**, bound to a **per-session cloned synthetic workspace**, with a **separate demo authentication path, demo-only API namespace, and additive demo RLS policies**.
 
 This is a **B + C hybrid**:
 
-- **B:** server-issued demo credential with a separate verification path and explicit demo authorization.
-- **C:** a fresh isolated synthetic workspace per demo session, cloned from the hidden `demo.v1` template, with lifecycle and cleanup.
+- **B:** a short-lived server-issued credential with separate verification and explicit demo authorization.
+- **C:** a fresh isolated synthetic workspace cloned from an immutable demo template for each session.
 
-Do **not** use Supabase anonymous auth, a shared mutable demo workspace, a service-role request path, or an RLS bypass. Do **not** expose the seeded demo workspace to ordinary tenant membership.
+The recommended design does **not require a live Supabase project** for the demo path. It requires PostgreSQL and the FastAPI deployment. Normal Supabase-authenticated mode remains separate and still requires a live Supabase project for full verification.
 
-The recommended design does **not require a live Supabase project**. It requires PostgreSQL, the existing FastAPI deployment, and server-only demo configuration. The full confirmation/receipt demo cannot ship in Phase 3 because the backend does not yet implement reconciliation confirmation, allocations, or receipts; that work remains in later phases.
+The complete demo journey cannot be delivered by Phase 3 alone. Reconciliation confirmation, allocation, balance mutation, and receipts require Phase 5/7 APIs. This ADR defines only the authorization boundary and lifecycle needed to make the eventual demo safe.
+
+**Do not** use Supabase anonymous auth, a shared mutable demo workspace, a reusable demo password, a browser-held service-role key, an unsigned JWT, a client-supplied demo workspace ID, an RLS bypass, or the migrator role as the clone-function owner.
 
 ## 2. Current authorization trace (actual code)
 
 ### 2.1 Normal request path
 
-1. The frontend signs in through Supabase Auth and sends the resulting access token as `Authorization: Bearer <token>` (`frontend/src/features/auth/auth-provider.tsx`, `frontend/src/lib/api-client.ts`).
-2. `get_current_user` in `backend/app/auth/dependencies.py` requires a Bearer scheme, rejects missing tokens with 401, and calls the configured `JWTVerifier`.
-3. `JWTVerifier` in `backend/app/auth/jwt.py` verifies the JWKS signature with ES256/RS256 only, validates issuer, audience, signature, `exp`, `iat`, `iss`, `aud`, `sub`, and requires `sub` to be a UUID. It returns only `AuthenticatedUser(user_id)`.
-4. Identity endpoints open a transaction with `set_config('app.current_user_id', ..., true)` (`backend/app/db/context.py`). `require_workspace_access` in `backend/app/domain/identity/service.py` queries `workspace_members` for `(workspace_id, user_id)`.
-5. If membership exists, it sets `app.current_workspace_id` and loads the workspace. It explicitly rejects `workspace.is_demo` with `workspace_not_found` before capability checks.
-6. RLS is enabled on all business tables. Tenant-table policies require `workspace_id = app.current_workspace_id()` and `app.is_workspace_member(workspace_id, app.current_user_id())`.
-7. The security-definer helper functions in migration `0002_identity_schema` require `workspaces.is_demo = false`:
+1. The frontend signs in through Supabase Auth and sends its access token as `Authorization: Bearer <token>` (`frontend/src/features/auth/auth-provider.tsx`, `frontend/src/lib/api-client.ts`).
+2. `get_current_user` in `backend/app/auth/dependencies.py` requires the Bearer scheme and calls `JWTVerifier`.
+3. `JWTVerifier` in `backend/app/auth/jwt.py` verifies the Supabase JWKS with ES256/RS256 only, validates issuer, audience, signature, `exp`, `iat`, `iss`, `aud`, `sub`, and requires `sub` to be a UUID. It returns only `AuthenticatedUser(user_id)`.
+4. Identity routes open a transaction and set `app.current_user_id` transaction-locally (`backend/app/db/context.py`). `require_workspace_access` in `backend/app/domain/identity/service.py` queries `workspace_members` for the verified user and requested workspace.
+5. It then sets `app.current_workspace_id`, loads the workspace, and **explicitly rejects `workspace.is_demo`** before capability checks.
+6. RLS is enabled on every business table. Tenant policies require `workspace_id = app.current_workspace_id()` and membership via `app.is_workspace_member(workspace_id, app.current_user_id())`.
+7. The security-definer helpers in migration `0002_identity_schema` require `workspaces.is_demo = false`:
    - `app.is_workspace_member`
    - `app.has_workspace_role`
    - `app.is_workspace_creator`
-   - `app.is_demo_workspace` exists only to identify demo rows.
-8. `workspace_members_select_self` explicitly excludes demo workspaces. `workspaces_select` uses `is_workspace_member`, so demo workspaces are invisible. `workspaces_insert` requires `is_demo = false`.
-9. `dueboard_app` is non-owner, `NOBYPASSRLS`, has no schema creation, and has only the explicit table grants from `0002`/`0003`. It has DELETE only on `workspace_members` under owner-only RLS.
+8. `workspace_members_select_self` excludes demo workspaces. `workspaces_select` uses the membership helper, so demo workspaces are invisible. `workspaces_insert` requires `is_demo = false`.
+9. `dueboard_app` is non-owner, `NOBYPASSRLS`, has no schema creation, and has only explicit grants. Since `0003`, it has DELETE only on `workspace_members`, constrained by owner-only RLS.
+10. `backend/tests/test_rls.py` proves the synthetic demo user/workspace still sees zero demo rows through `dueboard_app`. `backend/tests/test_identity_api.py` proves `/me/workspaces` hides the demo.
 
-### 2.2 Demo seed path
+### 2.2 Demo seed
 
-- `backend/app/db/seed.py` creates deterministic `demo.v1` data with `is_demo = true`, a synthetic `DEMO_USER_ID`, a hidden demo owner membership, students, fee structures, obligations, a statement import, two transactions, and one suggested candidate.
-- Seed/reset runs with `MIGRATION_DATABASE_URL` (the migrator role), never the request app role, and refuses production.
-- `backend/tests/test_rls.py::test_demo_workspace_is_hidden_from_ordinary_membership` proves that even with the synthetic demo user and demo workspace context, `dueboard_app` sees zero demo workspaces/students/obligations.
-- `backend/tests/test_identity_api.py::test_demo_workspace_is_not_listed_for_demo_user` proves `/me/workspaces` returns no demo workspace.
+`backend/app/db/seed.py` creates deterministic `demo.v1` data with `is_demo = true`, a synthetic `DEMO_USER_ID`, a hidden owner membership, three synthetic students, fee structures, obligations, one statement import, two imported transactions, and one suggested candidate. It runs with the migration credential, refuses production, and is not request authorization.
 
-### 2.3 Frontend current behavior
+### 2.3 Frontend and demo entry
 
-- `frontend/src/features/auth/sign-in-page.tsx` states that the demo workspace is not exposed because no safe demo authorization boundary exists.
-- There is no demo API route, demo token, guest session, or RLS bypass in the frontend.
-- E2E browser tests use a test-only Supabase-compatible session and intercepted API; they do not exercise a public demo path.
+The frontend requires all public configuration at startup (`VITE_API_BASE_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`) and creates a Supabase client/AuthProvider for the whole shell. The sign-in screen explicitly states that demo access is unavailable because no safe boundary exists. There is no demo route, guest session, or bypass.
 
-### 2.4 Missing workflow dependency
+### 2.4 Missing workflow
 
-Even if demo access were granted today, the product demo cannot perform the required confirmation:
+There is no reconciliation confirmation, allocation, balance mutation, receipt, or reminder workflow endpoint. The seeded candidate is only `suggested`. Therefore the product's confirm → balance → receipt demo cannot be implemented until Phase 5/7, regardless of demo authorization.
 
-- There is no reconciliation candidate confirmation endpoint, allocation, receipt, or balance mutation API. Those are Phase 5/7 work.
-- The current seed has a suggested candidate only; no allocation or receipt exists.
+## 3. Phase ownership and acceptance split
 
-The authorization boundary can be designed now, but the full demo user journey cannot be honestly completed until those domain APIs exist.
+The original Phase 3 acceptance criterion “demo works end to end” conflates authorization/isolation with financial workflow completion. Split it:
 
-## 3. Threat model and trust boundaries
-
-### 3.1 Assets
-
-- Real tenant data (students, fees, payments, statements, audit history).
-- Demo synthetic data and its isolation boundary.
-- Demo session credentials and session records.
-- Database credentials and server-only configuration.
-- Financial invariants and audit history.
-- Public API availability and database capacity.
-
-### 3.2 Actors
-
-- Anonymous visitor / demo evaluator.
-- Anonymous attacker or scraper.
-- Authenticated real-tenant user.
-- Demo session holder (the browser that received the token).
-- API process (trusted to enforce authorization and set RLS context).
-- PostgreSQL roles (`dueboard_app`, migrator/maintenance, cleanup).
-- Operators (configuration, revocation, cleanup).
-- External AI/provider (not used for demo financial authority).
-
-### 3.3 Trust boundaries
-
-- Browser → API: untrusted token, IP, workspace/role inputs, demo token replay.
-- API → PostgreSQL: trusted code but still constrained by a non-bypass role and RLS.
-- API → demo template/session functions: controlled, fixed security-definer functions.
-- Cleanup/maintenance → demo workspaces: must delete only synthetic demo rows.
-- Public demo → real tenant data: must never cross without an ordinary verified membership, which demo routes do not use.
-
-### 3.4 Threats and required controls
-
-| Threat | Example | Control |
+| Capability | Owner phase | Acceptance |
 |---|---|---|
-| Credential forgery | Made-up demo token, modified workspace ID | Opaque 256-bit token; SHA-256 hash lookup; session row active/expiry; token never encodes authorization claims |
-| Replay/theft | Copied demo token used elsewhere | Short TTL, revocable session row, rate limits, no real data, session-scoped synthetic workspace, HTTPS, audit metadata without raw tokens |
-| Cross-tenant access | Demo token asks for a real workspace | Demo workspace ID comes from the server-side session, not client input; demo-only routes have no client workspace selector; RLS requires demo context and `is_demo = true` |
-| Privilege escalation | Demo visitor calls member/settings endpoints | No demo routes for those operations; normal auth routes reject demo tokens; demo-only service actor and capability set |
-| Shared-demo interference | Two visitors confirm the same candidate | Per-session cloned workspace, no shared mutable financial state |
-| Resource exhaustion | Script requests thousands of demo sessions | Per-IP/global rate limits, active-session cap, max TTL, cleanup, 429 |
-| Service-role exposure | Browser obtains privileged DB credential | No service-role key in frontend; demo API uses `dueboard_app` + fixed functions; no browser DB access |
-| RLS bypass | Demo path sets `BYPASSRLS` or skips policies | `dueboard_app` remains `NOBYPASSRLS`; additive demo policies are explicit and tested; no bypass |
-| Reset damage | Reset deletes real data | Reset/cleanup functions target only the session's `is_demo` workspace and verify ownership/expiry |
-| Audit tampering/leak | Demo operations write secrets/PII | Demo actor type; session ID metadata only; no raw token, PII, or statement text |
-| Template poisoning | Demo template altered by app role | Template is hidden from app role; clone function validates seed version and source `is_demo = true` |
-| Capacity exhaustion | Expired sessions accumulate | Indexed expiry, cleanup job, active cap, alerts |
-| AI authority | Demo AI changes balances | AI remains read/explain/draft only; all financial mutations require normal demo confirmation service and audit |
+| Demo session issuance, explicit demo authorization, isolated synthetic workspace access, synthetic banner, expiry/revocation | Phase 3 closeout (after this ADR is approved) | Visitor can enter a labelled isolated demo workspace without a Supabase account; no real tenant data is reachable; sessions expire/clean up |
+| Statement import preview/commit, reconciliation candidate review/confirmation, allocation/balance update | Phase 5 | Demo can review and confirm one sample match through the normal shared domain service |
+| Receipt state and reminder/receipt UI | Phase 7 | Demo can preview a receipt derived only from confirmed state |
+| Abuse/security verification and public deployment | Phase 8/9 | Rate limits, cleanup, adversarial tests, public demo enabled |
 
-## 4. Candidate architectures
+**Until Phase 5/7 APIs exist, Phase 3 criterion 6 remains incomplete.** Phase 3 must not be marked complete, and the demo must not be enabled publicly. The authorization design can be implemented earlier, but public demo entry stays disabled until the whole workflow is real and tested.
 
-### A. Supabase anonymous authentication with a demo membership path
+## 4. Refined trust boundaries
 
-**Mechanics:** Frontend calls Supabase anonymous sign-in; backend verifies the resulting JWT; backend adds/selects a membership on a shared or per-session demo workspace; RLS policy changes permit demo membership.
+```
+Visitor browser
+  ├─ Normal mode: Supabase session ── Bearer JWT ─┐
+  └─ Demo mode: opaque demo token ── X-Demo-Token ─┤
+                                                   ▼
+                                         FastAPI public edge
+                                         ├─ Normal auth: JWKS verifier → AuthenticatedUser
+                                         └─ Demo auth: hash token → demo_sessions lookup
+                                                   │
+                                                   ▼
+                                      PostgreSQL (single primary DB)
+                                      ├─ dueboard_app (NOBYPASSRLS)
+                                      │   ├─ normal tenant context
+                                      │   └─ demo context (session/workspace/token hash)
+                                      ├─ dueboard_demo_session (NOLOGIN)
+                                      │   └─ session/rate functions only
+                                      ├─ dueboard_demo_provisioner (NOLOGIN)
+                                      │   └─ clone template + insert demo rows only
+                                      ├─ dueboard_demo_cleanup (NOLOGIN)
+                                      │   └─ expire/revoke/delete demo only
+                                      └─ dueboard_migrator (schema/migrations only)
+                                                   │
+                                                   ▼
+                                     demo template (immutable, synthetic)
+                                     real tenant tables (inaccessible to demo)
+```
 
-**Evaluation**
+Trust boundaries:
 
-- Token issuance/verification: existing Supabase JWT path, but needs `is_anonymous` claim handling and anonymous sign-in enabled.
-- Identity: anonymous Supabase user; no real PII, but anonymous account abuse is a provider concern.
-- RLS: demo membership must be special-cased while ordinary membership remains demo-excluded; anonymous user must not create real workspaces.
-- Isolation: shared demo conflicts; per-session demo requires provisioning/cloning anyway.
-- Mutations: possible only with per-session isolation and explicit anonymous authorization; shared writes collide.
-- Reset/cleanup: Supabase anonymous users plus demo sessions/workspaces both need lifecycle management.
-- Abuse: anonymous sign-in/account creation can be scripted; provider rate limits are not sufficient alone.
-- Audit: anonymous `sub` is a stable synthetic actor but not a human account; should be labelled demo.
-- Live infrastructure: **requires a live Supabase project with anonymous sign-in**, which is unavailable and unverified.
-- Complexity: medium-high, with provider coupling and extra claim handling.
+- Browser → API: all headers, workspace IDs, roles, and demo tokens are untrusted.
+- API → database: API code is trusted to verify tokens and set transaction context, but the runtime role is constrained by privileges and RLS.
+- Function owner roles → tables: NOLOGIN roles are used only through fixed `SECURITY DEFINER` functions, with explicit grants and demo-only RLS.
+- Cleanup → demo workspaces: cleanup is a separate narrow role; it must never delete real workspaces.
+- Normal auth → demo rows: must remain impossible without a demo session; demo auth → real rows: must remain impossible by construction.
+- Public demo → payment truth: demo is synthetic only; a confirmation is a real operation on synthetic rows, not a claim about a real bank transaction.
 
-**Verdict:** Reject as the primary design. It adds an unavailable live dependency and does not solve shared-demo mutation or lifecycle by itself.
+## 5. Refined threat model
 
-### B. Server-issued short-lived demo credential, separate verification path
+### 5.1 Assets
 
-**Mechanics:** Public API issues an opaque random token bound to a demo session and workspace; demo routes use a dedicated header/dependency; session lookup and expiry/revocation are server-side; RLS context is explicit.
+- Real tenant data, financial records, and audit history.
+- Demo session credentials, token hashes, session rows, and workspace isolation.
+- Database roles and server-only configuration.
+- Demo availability and database capacity.
+- Public trust in labels (“synthetic, not a real payment”).
 
-**Evaluation**
+### 5.2 Adversaries and failures
 
-- Token issuance/verification: server-side random token with SHA-256 hash in DB; no JWT algorithm confusion; revocable.
-- Identity: `DemoPrincipal(session_id, workspace_id, actor_type=demo)`; no normal user or member row required.
-- RLS: needs additive demo policies; normal membership helpers stay demo-excluded.
-- Isolation: strong if the token is bound to one workspace and no client workspace ID is accepted.
-- Mutations: possible in the bound synthetic workspace only; the demo route/service set is explicit.
-- Reset/cleanup: session row status/expiry and workspace lifecycle are straightforward.
-- Abuse: needs rate limits/caps; token theft is short-lived and synthetic-only.
-- Audit: explicit `demo` actor and session metadata.
-- Live infrastructure: **no Supabase live project required**; PostgreSQL and API only.
-- Complexity: medium (token/session, demo routes, RLS, cleanup).
+- Scripted anonymous abuse: mass session creation, DB capacity exhaustion.
+- Token thief: replay of a demo token before expiry.
+- Forged context attacker: arbitrary session UUID, workspace UUID, role, or local `set_config` values.
+- Cross-tenant attacker: demo session attempting to read another demo or a real workspace; real user attempting to read demo rows.
+- Compromised or buggy API code: attempts to use demo functions as a general database interface.
+- Compromised proxy headers: spoofed `X-Forwarded-For` to evade IP rate limits.
+- Cleanup bug: deleting/affecting a real workspace; orphaned/demo capacity exhaustion.
+- Template corruption: v1 template mutated or replaced with non-synthetic data.
+- Operator error: enabling demo without cleanup/rate configuration.
 
-**Verdict:** Strong foundation. Alone with a shared demo workspace it still has concurrency/reset problems.
+### 5.3 Required controls
 
-### C. Per-session isolated demo workspaces with controlled lifecycle
+| Threat | Control |
+|---|---|
+| Token forgery | 256-bit opaque token; only SHA-256 hash stored; no token claims trusted |
+| Token replay | Short TTL, revocable session row, rate limits, synthetic-only scope, HTTPS, no logs/URLs |
+| Forged session/workspace context | API derives IDs from token; DB RLS verifies session row + token hash + workspace binding + active/expiry + `is_demo` |
+| Cross-tenant read/write | Demo policies require session/workspace/token hash and `is_demo`; normal policies still exclude demo; no client workspace ID |
+| Privilege escalation | No demo routes for settings/members; normal JWT routes reject demo credentials; demo token bound to one workspace |
+| Service-role leakage | Never in frontend; demo functions run under NOLOGIN roles, not service-role or migrator |
+| RLS bypass | `dueboard_app` remains NOBYPASSRLS; NOLOGIN function owners are non-owner and policies restrict them to demo rows |
+| Mass issuance | Multi-instance DB-backed rate/capacity with advisory locks; 429/503; active session cap |
+| Proxy spoofing | Trust proxy headers only from configured proxy CIDRs; otherwise use peer address; hash IP |
+| Cleanup damage | Cleanup function verifies `is_demo` and session binding; separate NOLOGIN role; no real table access |
+| Concurrent mutation collisions | Per-session workspace clone; no shared financial rows |
+| Audit leakage/tampering | Demo actor, session ID only; no raw token/hash/IP/PII; append-only audit unchanged |
+| Template poisoning | Immutable versioned template table/checksum; provisioner can read only template; reseed requires migration/operator |
+| AI authority | AI remains read/explain/draft only; no demo AI writes |
 
-**Mechanics:** Each demo session gets a cloned synthetic workspace; no visitor shares mutable financial state.
+## 6. Candidate architectures and comparison
 
-**Evaluation**
+### A. Supabase anonymous auth with demo membership
 
-- Identity: cannot stand alone; needs a principal (B or A).
-- RLS: each workspace is scoped by a demo session/workspace context.
-- Isolation: strongest for mutations and reset; concurrent visitors are independent.
-- Mutations: safe within the session; cleanup removes only that synthetic workspace.
-- Reset/cleanup: clone per session, expire and delete; capacity controls required.
-- Abuse: cloning costs database rows; cap sessions and TTL.
-- Audit: per-session synthetic history; cleanup discards it.
-- Live infrastructure: no Supabase required.
-- Complexity: higher; clone and cleanup require a controlled provisioner function/role.
+- Needs live Supabase anonymous sign-in.
+- Existing JWT verifier must inspect an anonymous claim; anonymous users must be blocked from real workspace creation.
+- RLS needs special demo membership or context.
+- Shared demo collides; per-session requires cloning anyway.
+- Provider account abuse and lifecycle add complexity.
+- **Reject as primary.** It adds an unavailable live dependency and does not solve mutation isolation.
 
-**Verdict:** Recommended as the workspace lifecycle strategy, combined with B.
+### B. Server-issued short-lived demo credential
 
-### D. Shared read-only or resettable demo workspace
+- Opaque random token, hash-only storage, session row, dedicated auth dependency/header.
+- No Supabase dependency, no JWT confusion, revocable.
+- Alone with a shared demo, concurrent visitors conflict.
+- **Accept as the credential/authorization layer.**
 
-**Mechanics:** One demo workspace; visitors read/mutate it; reset globally.
+### C. Per-session isolated demo workspaces
 
-**Evaluation**
+- Each session gets a fresh clone; concurrent visitors independent.
+- Needs template, controlled provisioner, cleanup.
+- **Accept as the workspace lifecycle layer.**
 
-- Simple and cheap.
-- Concurrent confirmations collide; one visitor resets another's work.
-- Read-only cannot satisfy the required confirmation/balance/receipt journey.
-- Global reset is a cross-visitor denial-of-service and confusing.
-- Still needs a demo credential/RLS exception.
-- Audit and statuses can be corrupted by concurrent visitors.
+### D. Shared resettable demo
 
-**Verdict:** Reject for the required demo. A shared read-only gallery might be a separate marketing artifact, not this workflow.
+- Simple, cheap, but concurrent confirmations collide; global reset is a denial-of-service; read-only fails confirmation.
+- **Reject.**
 
-### Comparison summary
+### Summary
 
-| Dimension | A Supabase anon | B Server credential | C Per-session clone | D Shared demo |
+| Dimension | A anon | B credential | C clone | D shared |
 |---|---|---|---|---|
-| Live Supabase required | **Yes** | No | No | No |
-| Explicit separate auth | Partly | **Yes** | Needs B/A | No |
-| Cross-tenant safety | Good if scoped | **Strong** | **Strong** | Weak |
-| Concurrent mutations | Shared conflict | Depends | **Isolated** | **Collides** |
-| Reset isolation | Hard | Per session | **Per session** | Global |
-| Abuse control | Provider + app | **App/DB** | **App/DB** | App only |
-| Revocation | Provider | **Session row** | **Session row** | N/A |
-| Implementation complexity | Medium-high | Medium | High | Low |
-| Meets confirmation journey | Only with clones | Only with clones | **With B + Phase 5** | No |
+| Live Supabase needed | Yes | No | No | No |
+| Separate explicit auth | Partial | Yes | Needs B/A | No |
+| Concurrent mutations | Shared | Depends | Isolated | Collide |
+| Reset semantics | Hard | Per session | Per session | Global |
+| Revocation | Provider | Session row | Session row | N/A |
+| Abuse control | Provider/app | App/DB | App/DB | App |
+| Meets required journey | Only with C | Only with C | With Phase 5/7 | No |
+| Complexity | Medium-high | Medium | High | Low |
 
-## 5. Recommended design: demo session boundary
+**Recommendation: B + C.**
 
-### 5.1 Components
+## 7. Recommended design
 
-1. **Demo session issuance endpoint**
-   - `POST /api/v1/demo/sessions` (public, no Supabase token, rate-limited, CSRF-safe header flow).
-   - Generates a 256-bit random opaque token, stores only its SHA-256 hex hash, and calls a controlled demo-provisioning function.
-   - Returns the raw token once, plus `session_id`, `workspace_id`, `seed_version`, and `expires_at`.
-   - Refuses with 503 `demo_unavailable` when `DEMO_ENABLED` is false, 429 when rate/capacity limited, and rolls back cleanly on failure.
+### 7.1 Frontend configuration independence
 
-2. **Demo authentication dependency**
-   - Reads only `X-Demo-Token` for demo routes.
-   - Rejects a simultaneous normal `Authorization` header, and normal routes reject the demo header.
-   - Hashes the token, resolves the session row with `app.resolve_demo_session`, checks `active` and `expires_at`, and rejects revoked/expired sessions with `401 demo_session_expired`.
-   - Opens a transaction, sets `app.current_demo_session_id`, `app.current_demo_workspace_id`, and `app.current_workspace_id` with transaction-local `set_config`.
-   - Never sets a client-supplied workspace ID or role.
+Current startup requires all Supabase values for every route. Refine in implementation (not this task):
 
-3. **Demo-only API namespace**
-   - `/api/v1/demo/workspace`, `/api/v1/demo/students`, `/api/v1/demo/reconciliation/...`, etc.
-   - Delegates to the same domain services as real routes, with a `WorkspaceActor` of `actor_type=demo` and the session-bound workspace.
-   - No demo routes for workspace settings, member management, exports, or AI write tools.
-   - The future reconciliation confirm endpoint uses the same atomic confirmation service; the demo actor is authorized only inside the demo session workspace.
-   - Demo routes cannot access a real workspace; normal routes cannot use demo credentials.
+- **Required in both modes:** `VITE_API_BASE_URL`.
+- **Required only for normal authenticated mode:** `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
+- **Demo mode:** no Supabase client and no AuthProvider requirement. It obtains an opaque token from `POST /api/v1/demo/sessions` and uses a separate demo token strategy.
+- `VITE_DEMO_ENTRY_ENABLED` may hide/show the entry link, but it is **not authorization**. The server's `DEMO_ENABLED`, issuance limits, and session checks are authoritative.
+- Error states:
+  - Missing API URL → configuration required for both modes.
+  - Missing/invalid Supabase config → normal sign-in shows configuration required; demo can still operate if API/demo are configured.
+  - Demo disabled/unavailable → honest unavailable state; no fake session.
+- The API client must support exactly one explicit auth mode per request: normal Bearer JWT or demo `X-Demo-Token`. Never both. Demo mode must not call normal identity/workspace routes.
+- Demo token lives in `sessionStorage`, is cleared on exit/expiry, and is never placed in URLs or logs. Normal Supabase sessions remain untouched.
+- No mock identity, test token, or client-side authorization bypass is introduced. Browser tests may use test-only harnesses, but production code must use the real server-issued token.
 
-4. **Per-session workspace clone**
-   - Reuse the hidden deterministic `demo.v1` workspace as an immutable template.
-   - A `SECURITY DEFINER` function owned by the migrator, with fixed `search_path`, no dynamic SQL, typed arguments, and app-only EXECUTE, creates a new `is_demo = true` workspace and copies synthetic students, fee structures, obligations, import metadata, transactions, and the suggested candidate.
-   - New workspace/session IDs are generated server-side. No caller-supplied workspace ID, real tenant ID, or demo user role is accepted.
-   - All inserts commit in one transaction; a failure leaves no partial session/workspace.
-   - The function enforces `seed_version = 'demo.v1'`, bounded expiry, token hash format, and active-session cap.
-   - The app role cannot directly insert a demo workspace; the existing `workspaces_insert` policy still requires `is_demo = false`.
+### 7.2 Demo session identity and token
 
-5. **Session record**
-   - Proposed `demo_sessions` columns:
-     - `id UUID PRIMARY KEY`
-     - `token_hash TEXT NOT NULL UNIQUE` (64 lowercase hex; raw token never stored)
-     - `workspace_id UUID NOT NULL UNIQUE` FK `workspaces` ON DELETE CASCADE
-     - `seed_version TEXT NOT NULL`
-     - `status TEXT NOT NULL CHECK ('active','expired','revoked')`
-     - `created_at`, `expires_at`, `last_seen_at`
-     - `created_ip_hash TEXT NULL` (HMAC/salt-hashed, never raw IP)
-     - `revoked_at TIMESTAMPTZ NULL`
-   - No direct app-role SELECT/INSERT/UPDATE; access through fixed security-definer functions. RLS enabled with no ordinary tenant policy.
+- Token: 256-bit random opaque value generated server-side; return once.
+- Storage: `demo_sessions.token_hash = sha256(raw_token)`, 64 lowercase hex, unique; raw token never stored/logged.
+- Session record is the authorization source; the token encodes no workspace, role, or expiry claims.
+- API sets transaction-local:
+  - `app.current_demo_session_id`
+  - `app.current_demo_workspace_id`
+  - `app.current_demo_token_hash`
+  - `app.current_workspace_id` for demo-scoped policies
+- The browser never receives the stored hash, session ID, or workspace ID. It receives only the raw token, expiry, seed version, and static demo label.
+- API derives session/workspace from the token; no client-supplied workspace/session/role is accepted.
 
-6. **Demo RLS context and policies**
-   - New helpers:
-     - `app.current_demo_session_id()`
-     - `app.current_demo_workspace_id()`
-     - `app.is_active_demo_session(p_session_id, p_workspace_id)` (security definer, fixed search path; checks session status, expiry, workspace ID, and `workspaces.is_demo = true`)
-   - Add additive demo policies on all demo-workspace tables used by the flow:
-     - SELECT: `workspace_id = app.current_demo_workspace_id()` and `app.is_active_demo_session(...)`.
-     - INSERT/UPDATE: same predicate, limited to the demo service actor/route capability set.
-     - Audit and outbox rows: demo insert/select as needed, with `actor_type = 'demo'`.
-     - Workspace SELECT: bound demo workspace only; no demo workspace settings update.
-     - No access to `workspace_members` or real-tenant membership.
-   - Keep every existing tenant/demo exclusion policy unchanged. Demo access must never be achieved by removing `w.is_demo = false` from `is_workspace_member`/`has_workspace_role`.
-   - The app role remains non-owner and `NOBYPASSRLS`. The security-definer functions are narrowly scoped and do not return other sessions or real tenant data.
+### 7.3 Least-privilege provisioning role
 
-7. **Actor and audit**
-   - Add `actor_type = 'demo'` to the audit domain (migration check) or use a dedicated demo actor table/field.
-   - Demo audit rows use `actor_user_id = NULL`, `actor_type = 'demo'`, and a `demo_session_id` in safe metadata.
-   - Never write raw demo tokens, IPs, real PII, or statement text to audit/logs.
-   - Demo session issuance, reset, expiry/revocation, confirmation, and cleanup outcomes are auditable without leaking the token.
+Do not use `dueboard_migrator` as the clone-function owner. Define separate NOLOGIN roles:
 
-8. **Frontend**
-   - Add a clearly labelled “Try demo workspace” action only when the backend reports the demo boundary available.
-   - Store the opaque token in `sessionStorage`, never `localStorage`, and clear it on exit/expiry/tab close. It is not a Supabase session and cannot be used on normal routes.
-   - Extend the API client with an explicit demo-token mode/header; do not mix it with the Bearer JWT provider.
-   - Show a persistent `Synthetic demo data — not a real payment` banner and an exit/reset control.
-   - Use the same shell, tables, confirmation dialog, balance and receipt components once Phase 5/7 APIs exist.
-   - No fake fallback path; if `/demo/sessions` is disabled/unavailable, show the existing honest demo-unavailable state.
+**`dueboard_demo_provisioner`**
 
-## 6. Required schema/API/auth/RLS changes
+- Attributes: `NOLOGIN`, `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, `NOBYPASSRLS`, `NOINHERIT`.
+- Owns the fixed clone function (created by the migrator with `OWNER dueboard_demo_provisioner`), but owns no tables.
+- Schema access: `USAGE` on `public` and `app`, no `CREATE` on `public`.
+- Read:
+  - `demo_template_versions` only (immutable synthetic template payload/checksum).
+  - No SELECT on real tenant tables.
+- Write:
+  - `INSERT` on `workspaces` only under a provisioner RLS policy requiring `is_demo = true` and `created_by = DEMO_USER_ID`.
+  - `INSERT` on `students`, `fee_structures`, `fee_obligations`, `statement_imports`, `imported_transactions`, `reconciliation_candidates` restricted by provisioner RLS to the transaction's provisioning demo workspace.
+  - No INSERT/UPDATE/DELETE on `payment_allocations`, `receipts`, `audit_events`, `outbox_events`, `agent_runs`, `idempotency_keys`, or `workspace_members`.
+  - No real-table UPDATE/DELETE.
+- RLS interaction:
+  - The provisioner is not a table owner and remains subject to RLS.
+  - Dedicated `TO dueboard_demo_provisioner` policies require `is_demo = true` and `workspace_id = current_setting('app.demo_provisioning_workspace_id')` for children. The function sets that setting only after creating the demo workspace.
+  - `workspaces` insert policy restricts to `is_demo = true` and the synthetic creator.
+  - If the function contains a SQL-injection bug, its role still cannot read/write real tenant rows.
+- Function ownership/grants:
+  - `SECURITY DEFINER`, fixed `search_path = pg_catalog`, fully qualified table names, typed args, no dynamic SQL, no table-name args.
+  - `REVOKE ALL ON FUNCTION ... FROM PUBLIC; GRANT EXECUTE ... TO dueboard_app` only. No login, no password, no direct connection, no `SET ROLE` path.
+  - The provisioner cannot create/alter/drop objects and cannot grant privileges.
+- Template isolation:
+  - `demo_template_versions` is a non-tenant, immutable synthetic snapshot (JSONB or typed rows) stored outside real tenant rows, with `version`, checksum, created_at, and a migration-owned writer.
+  - Provisioner reads only the approved `demo.v1` template. No SELECT on the hidden live demo workspace or real tenant tables.
+- **Why it is not an arbitrary privileged interface:** it cannot log in, owns no tables, has only INSERT/SELECT on demo/template objects, no schema creation, no real-table read/write, no BYPASSRLS, no direct SQL execution surface; only fixed functions with no dynamic SQL. The session and cleanup roles are also NOLOGIN and have no real-tenant grants. A compromised app process can call only these narrow functions, not arbitrary SQL through the provisioner.
 
-### Schema (new migration, e.g. `0004_demo_boundary`)
+**`dueboard_demo_session`** (required)
 
-- `demo_sessions` with token hash, workspace binding, status, expiry, revocation, hashed IP, indexes on `token_hash`, `expires_at`, `(status, expires_at)`, and optionally `created_ip_hash + created_at`.
-- `demo_issuance_events` (or equivalent) for DB-backed rate windows: hashed IP, outcome, created_at; short retention.
-- `actor_type` check extension to include `demo`.
-- `app.create_demo_session(...)`, `app.resolve_demo_session(...)`, `app.revoke_demo_session(...)`, `app.cleanup_demo_sessions(...)`, `app.is_active_demo_session(...)` security-definer functions with fixed search paths and no dynamic SQL.
-- Explicit grants: app EXECUTE only on session/functions required; no `BYPASSRLS`.
-- Demo RLS policies on relevant tables. Workspaces/tenant policies otherwise unchanged.
-- Reversible migration and tests.
+- NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, NOBYPASSRLS, NOINHERIT.
+- Owns the fixed session/rate functions: `create_demo_session`, `resolve_demo_session`, `revoke_demo_session`, `is_active_demo_session`.
+- SELECT/INSERT/UPDATE only on `demo_sessions` and `demo_issuance_events`; no tenant table access. `demo_sessions` has RLS enabled with a policy only for this NOLOGIN role (or function ownership); `dueboard_app` has no direct session-table grants.
+- Function bodies use fixed `search_path`, no dynamic SQL. `REVOKE ALL ... FROM PUBLIC`; `GRANT EXECUTE ... TO dueboard_app` only.
+
+**`dueboard_demo_cleanup`** (required)
+
+- NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION, NOBYPASSRLS, NOINHERIT.
+- Owns `cleanup_demo_sessions`; SELECT/UPDATE/DELETE only on `demo_sessions` and demo-only workspaces (cascades synthetic rows), with explicit demo checks. No real tenant table access. Used by a worker/CLI, never by the public API.
+- Function is not callable by `dueboard_app`; a dedicated worker/CLI credential executes it.
+
+**`dueboard_app`**
+
+- Remains non-owner and `NOBYPASSRLS`; no direct session-table access if functions suffice; executes only approved demo functions; normal tenant policies unchanged.
+
+### 7.4 Demo context integrity and RLS
+
+Proposed helper:
+
+```sql
+app.is_active_demo_session(
+  p_session_id uuid,
+  p_workspace_id uuid,
+  p_token_hash text
+) RETURNS boolean
+```
+
+It is `SECURITY DEFINER`, fixed search path, and checks:
+
+1. session row exists for `p_session_id`;
+2. `token_hash = p_token_hash` (stored hash, not raw token);
+3. `status = 'active'`;
+4. `expires_at > now()`;
+5. `workspace_id = p_workspace_id`;
+6. bound workspace `is_demo = true`.
+
+Demo policies compare both settings and call this helper. A forged `set_config` is rejected because:
+
+- arbitrary session UUID → no row;
+- arbitrary workspace UUID → no matching session/workspace;
+- valid session with wrong workspace → workspace mismatch;
+- expired/revoked → status/time check fails;
+- missing/wrong token hash → hash mismatch;
+- session A + B workspace → workspace mismatch;
+- demo workspace + real workspace → `is_demo = false`/workspace mismatch.
+
+RLS demo policies are additive; existing normal policies and demo exclusions are unchanged. Demo policies apply to the demo workspace tables needed by the flow (workspace read, students, fees, imports, transactions, candidates, allocations/receipts when Phase 5/7, audit/outbox/idempotency as required). The demo workspace has no normal member and no member-management routes. Normal users cannot see demo rows; demo cannot see normal rows.
+
+**API vs RLS distinction:**
+
+- API authorization verifies the raw token, enforces which route/auth mode is allowed, derives IDs, and sets context.
+- RLS independently verifies that the settings correspond to a real active session, token hash, demo workspace, and demo data. It cannot prove that a request came through the trusted API or that the browser possessed the token; a caller with `dueboard_app` DB credentials and all context values could forge a valid-looking transaction. The app DB credential is a server-only secret and must never be available to browsers or untrusted code.
+- RLS is defense in depth, not a replacement for API token verification.
+
+`SET LOCAL` is transaction-scoped; the connection pool cannot retain demo context. On commit/rollback, settings disappear.
+
+### 7.5 Issuance, rate limits, and concurrency
+
+- `POST /api/v1/demo/sessions` is public but rate-limited and capacity-limited.
+- Multi-instance DB-backed enforcement:
+  - A global PostgreSQL advisory transaction lock serializes issuance/capacity checks (`pg_advisory_xact_lock` with a fixed key) or locks a singleton capacity row.
+  - Inside the lock: count active sessions (`status='active' AND expires_at>now()`), check global cap, upsert a per-IP bucket, check per-IP window, clone, insert session. Commit all or roll back.
+  - Unique `token_hash` and unique session/workspace IDs protect races.
+- Per-IP:
+  - Never trust raw `X-Forwarded-For`. Use `request.client.host` unless the peer address is in an explicit `DEMO_TRUSTED_PROXY_CIDRS` allow-list; then parse the documented proxy chain from the trusted side, never take an arbitrary client-supplied value. If proxy configuration is absent/ambiguous, use peer address and rely on global capacity.
+  - Store only `HMAC-SHA256(client_ip, DEMO_IP_HASH_SECRET)`; raw IP is never stored or logged.
+- Config examples: max 5 sessions per 15 minutes per IP; 50 active global; 500/day global; 30-minute hard TTL; 429 with `Retry-After`, no workspace created.
+- Clone + session insert in one transaction; failure leaves no partial workspace/session. Raw token is returned only after commit.
+- Cleanup:
+  - Separate maintenance role/worker/CLI acquires rows with `FOR UPDATE SKIP LOCKED` in batches.
+  - Mark expired/revoked, attempt workspace deletion; count only active/unexpired sessions for capacity, so cleanup backlog does not permanently block issuance, but storage alerts/cap.
+  - Retry with attempts/last_error/next_attempt; alert on backlog; operator CLI to force cleanup. Never global reset; only session-bound `is_demo` workspaces.
+  - If cleanup fails, demo can be disabled (`DEMO_ENABLED=false`) and new sessions rejected while cleanup recovers.
+  - Multiple API instances share the same DB locks/counters; if the DB is unavailable, issuance fails closed (503).
+
+### 7.6 Session lifecycle and response
+
+`POST /api/v1/demo/sessions` response should include only:
+
+```json
+{
+  "token": "<opaque 256-bit token>",
+  "token_type": "demo",
+  "expires_at": "2026-...",
+  "seed_version": "demo.v1",
+  "label": "Synthetic demo — not real data"
+}
+```
+
+- **Do not return `session_id` or `workspace_id`.** The server derives both from the token; the browser has no reason to receive them and cannot use them for authorization. This reduces client tampering/confusion and keeps demo routes free of workspace IDs.
+- Token expiry is hard; no silent refresh. On 401 `demo_session_expired`, the frontend clears `sessionStorage` and offers a new demo session. No refresh token.
+- `DELETE /api/v1/demo/session` (demo token) revokes the session; cleanup removes data.
+- `POST /api/v1/demo/session/reset` (optional) revokes/replaces the current session and returns a new token; it never resets all demo sessions.
+- `DEMO_ENABLED=false` → new issuance 503 `demo_unavailable`; existing demo routes can return 503 and cleanup continues. No static/fake fallback.
+- Cleanup ownership: `dueboard_demo_cleanup` worker/CLI; the public API does not delete workspaces.
+- Session creation is not a real authenticated user; no Supabase account or real student data.
+
+### 7.7 Actor, audit, and data labeling
+
+- Add `actor_type = 'demo'` to the audit model/migration (or equivalent explicit demo actor record).
+- Demo audit events use `actor_user_id = NULL`, `actor_type = 'demo'`, and `demo_session_id` in safe metadata.
+- Never store raw token, token hash, IP, PII, or statement text in audit/log output.
+- Demo UI must show a persistent `Synthetic demo data — not a real payment` banner on every demo screen and receipt preview. No claim of real delivery/reconciliation beyond the synthetic operation.
+- Demo receipt/confirmation labels must state synthetic status.
+
+## 8. Required schema/API/config changes (future implementation)
+
+### Schema (new migration; do not edit 0001–0003)
+
+- `demo_template_versions` (version, checksum, synthetic payload, created_at; immutable, migration/operator writes).
+- `demo_sessions` (id, token_hash unique, workspace_id unique FK, seed_version, status, created_at, expires_at, last_seen_at, revoked_at, created_ip_hash, cleanup attempts/last_error).
+- `demo_issuance_events`/rate buckets (hashed IP, window, count; short retention).
+- Actor type `demo`.
+- Functions: `create_demo_session`, `resolve_demo_session`, `revoke_demo_session`, `cleanup_demo_sessions`, `is_active_demo_session`; security-definer, fixed search paths, no dynamic SQL.
+- NOLOGIN roles and grants described above.
+- Demo RLS policies on relevant tables; workspace demo select; no demo member/settings access.
+- Indexes on token_hash, workspace_id, (status,expires_at), created_ip_hash+created_at.
+- Reversible migration.
 
 ### API
 
-- `POST /api/v1/demo/sessions` — public, rate-limited, returns token once.
-- `GET /api/v1/demo/session` — optional session/expiry info using demo token.
-- `DELETE /api/v1/demo/session` — self-revoke/exit.
-- `POST /api/v1/demo/session/reset` — optional; create a fresh synthetic workspace or return a new token; no global reset.
-- Demo-scoped read/confirm endpoints under `/api/v1/demo/...` using the same services as real routes.
-- No demo endpoint for members/settings/workspace creation.
-- Separate auth dependency; normal `get_current_user` rejects demo credentials; demo dependency rejects normal Bearer tokens.
+- `POST /api/v1/demo/sessions` — public, rate-limited, token response above.
+- `GET /api/v1/demo/session` — optional expiry/label only; no IDs.
+- `DELETE /api/v1/demo/session` — revoke.
+- `POST /api/v1/demo/session/reset` — rotate session/workspace.
+- `/api/v1/demo/...` read/confirm endpoints reusing normal domain services with `actor_type=demo`; no demo member/settings routes.
+- Separate `X-Demo-Token` dependency; normal `Authorization` rejected on demo routes; demo token rejected on normal routes.
+- Consistent 401 for bad/expired/revoked tokens; 403 for cross-workspace; 429 for rate/capacity; 503 for disabled/provider issues; no raw DB errors.
 
-### Configuration/secrets
+### Configuration
 
-- `DEMO_ENABLED=false` by default; explicit enablement for the public environment.
-- `DEMO_TOKEN_TTL_SECONDS` (e.g. 1800; hard max), `DEMO_MAX_ACTIVE_SESSIONS`, `DEMO_ISSUE_RATE_PER_WINDOW`, `DEMO_ISSUE_WINDOW_SECONDS`.
-- `DEMO_IP_HASH_SECRET` server-only if IP-based rate limiting is used; never in Vite bundles.
-- `DEMO_CLEANUP_ENABLED`/interval and cleanup credentials/role.
-- No Supabase service-role key; no reusable demo password; no demo token in frontend source.
-- CORS allow-list includes `X-Demo-Token` and `X-Request-ID`.
+- `DEMO_ENABLED=false` default.
+- `DEMO_TOKEN_TTL_SECONDS` (default 1800, hard max).
+- `DEMO_MAX_ACTIVE_SESSIONS`, `DEMO_ISSUE_RATE_PER_WINDOW`, `DEMO_ISSUE_WINDOW_SECONDS`, `DEMO_DAILY_LIMIT`.
+- `DEMO_IP_HASH_SECRET` server-only if IP limits enabled.
+- `DEMO_TRUSTED_PROXY_CIDRS` explicit list; empty means use peer address only.
+- `DEMO_CLEANUP_INTERVAL`, cleanup owner/role, alerts.
+- No Supabase anon key requirement for demo; no service-role key anywhere in the browser.
+- CORS allow `X-Demo-Token`; no cookies/credentials.
 
-## 7. Abuse prevention, concurrency, and cleanup
-
-- **Rate/capacity:** per hashed IP and global window limits, active session cap, max TTL, 429 with retry metadata; DB-backed counters for multi-instance correctness.
-- **Token handling:** 256-bit random token, SHA-256 hash at rest, return once, no logs, no URLs. Session expiry and revocation checked on every demo request.
-- **Concurrency:** per-session workspace clones eliminate cross-visitor allocation/candidate collisions. Two sessions never share mutable financial rows.
-- **Cleanup:** a scheduled worker/CLI (maintenance role) deletes sessions past expiry/revocation, then their synthetic workspaces in a controlled transaction; only `is_demo = true` rows are eligible. Opportunistic cleanup on issuance may accelerate reclamation but must not be the only mechanism.
-- **Global reset:** never expose a global shared-demo reset. Reset only the current session/workspace, or expire and issue a new session.
-- **Failure/rollback:** provisioning, clone, session insert, and seed rows are one transaction. Cleanup failures are logged/alerted and capacity limits prevent unbounded growth.
-- **Operational:** metrics for active sessions, issuance rate, clone latency, cleanup backlog, demo API errors, and capacity. Revoke/disable demo immediately via `DEMO_ENABLED=false` and session revocation.
-
-## 8. Failure modes and recovery
+## 9. Failure modes and recovery
 
 | Failure | Behavior |
 |---|---|
-| Demo disabled | `503 demo_unavailable`; frontend shows honest unavailable state; no fake data |
-| Invalid/expired/revoked token | `401 demo_session_expired`; frontend clears sessionStorage and offers new demo session |
-| Template missing/mismatched seed | 503/500 safe error; no partial workspace/session; operator reseeds template |
-| Provisioning/clone failure | Transaction rollback; no session row or partial workspace |
-| Rate/capacity exceeded | 429; no workspace created; retry after window |
-| DB unavailable | 503 with existing error envelope; demo not served from static/fake fallback |
-| Cleanup failure | Sessions remain until retry; active cap bounds growth; alert |
-| Token theft/replay | Short TTL and revocation; synthetic data only; no real data; audit session |
-| Cross-tenant attempt | 404/403; no workspace ID from client; RLS denies |
-| Migration rollback | Reversible schema; disable demo before rollback; preserve real tenant data |
-| Supabase unavailable | Demo path (no Supabase) can remain available; normal sign-in remains degraded |
+| Demo disabled | 503 `demo_unavailable`; frontend honest unavailable state; no fake data |
+| Missing API config | Configuration screen for demo and normal modes |
+| Missing Supabase config | Normal sign-in configuration screen; demo may still work via API |
+| Invalid/expired/revoked token | 401; clear sessionStorage; offer new demo session |
+| Forgotten/mismatched context | RLS denies; no rows or policy violation; API 401/404/403 |
+| Session A tries session B or real tenant | RLS/API deny; no cross-workspace rows |
+| Clone failure/rollback | No session/workspace/partial rows; safe error; no token returned |
+| Rate/capacity exceeded | 429 with retry, no workspace; global cap |
+| Cleanup failure/backlog | Expired sessions stop counting; storage alerts; CLI/worker retry; disable demo if needed |
+| Template missing/checksum mismatch | 503; no demo; operator reseeds via migration/approved tooling |
+| Proxy config missing | Use peer IP; never trust arbitrary XFF; global cap still applies |
+| DB unavailable | Demo fails closed; no fake fallback |
+| Normal Supabase outage | Demo can remain available; normal sign-in degraded |
+| Migration/rollback issue | Disable demo, roll back migration; real tenant data untouched |
 
-## 9. Test strategy
+## 10. Test strategy
 
 ### Unit/mocked
 
-- Token generation, uniqueness, hash-only storage, constant-time/DB lookup behavior, no raw token in logs/audit.
-- Expiry, revoked, unknown token, normal Bearer on demo route, demo token on normal route.
-- Rate/capacity and clock boundaries.
-- Frontend demo banner, sessionStorage (not localStorage), expiry and exit behavior; no demo path when disabled.
-- No service-role or demo token in frontend bundles.
+- Token generation/hash-only storage, uniqueness, no raw token in logs/response beyond issuance.
+- Session resolution valid/expired/revoked/unknown.
+- Normal Bearer on demo route; demo token on normal route; both headers; missing headers.
+- Frontend config split: demo works without Supabase config; normal mode requires it; missing API fails both; no fake login.
+- sessionStorage lifecycle; demo banner; demo disabled state.
+- Rate/capacity response and clock boundaries.
 
-### Database/RLS (real `dueboard_app`)
+### Database/RLS as `dueboard_app` and NOLOGIN roles
 
-- Clone function creates only `is_demo` workspace and synthetic rows; template unchanged.
-- All rows are bound to the new workspace; IDs are new and references remapped.
-- Demo context can read/update only its workspace; not template, other demo sessions, or real tenants.
-- Normal user cannot read demo rows; demo session cannot read real rows or demo template.
-- Direct app-role query without demo context sees no demo data; forged session/workspace settings fail `is_active_demo_session`.
-- Audit actor is `demo`, no raw token/PII.
-- Cleanup deletes only expired/revoked demo sessions/workspaces; real workspace untouched.
-- Migration upgrade/downgrade; role introspection remains non-bypass.
+- Demo policies work only with active session ID + workspace ID + matching token hash; reject:
+  - arbitrary session UUID;
+  - arbitrary workspace UUID;
+  - valid session ID + wrong workspace;
+  - expired session;
+  - revoked session;
+  - missing/wrong token hash;
+  - session A + session B workspace;
+  - demo context + real tenant workspace.
+- Normal tenant cannot read demo; demo cannot read real/template/other sessions.
+- Direct app-role settings without token proof deny.
+- Template/provisioner scope: provisioner cannot read real tenant tables; cannot update/delete; cannot insert non-demo workspace; no PUBLIC execute; no login.
+- Clone atomicity and remapped IDs; all rows demo-bound.
+- Cleanup deletes only expired/revoked demo workspaces; real workspace untouched; retry/backlog behavior.
+- Audit demo actor and no token/hash/PII.
+- Platform introspection: app NOBYPASSRLS; provisioner/session/cleanup NOLOGIN/NONBYPASSRLS; no table ownership.
 
-### API
+### API/concurrency
 
-- Issuance is rate-limited and capacity-limited; concurrent issuance does not exceed caps.
-- Session resolution rejects forged/expired/revoked/normal tokens.
-- Demo workspace endpoints cannot accept a real workspace ID; no demo member/settings endpoints.
-- Confirmation through the shared future service (Phase 5) is atomic, audited, and only changes that session's synthetic rows.
-- Reset only affects the current session.
-- Error envelope remains safe (no credentials/paths/SQL).
+- Concurrent issuance never exceeds global/per-IP caps using multiple workers.
+- Trusted proxy behavior: spoofed XFF ignored from untrusted peer; configured proxy chain handled.
+- Clone rollback leaves no partial session/workspace.
+- Demo routes reject client workspace IDs; normal routes reject demo tokens.
+- Confirmation (Phase 5) is atomic/idempotent and only changes synthetic demo rows.
+- Cleanup retry/recovery and capacity.
 
 ### Browser/E2E
 
-- Public demo entry only when backend enabled; unavailable state otherwise.
-- At 360/390/desktop: synthetic banner, seeded synthetic identities, no real tenant data, no horizontal overflow.
-- Token in `sessionStorage`; expiry returns to honest unavailable state.
-- Demo confirmation/balance/receipt flow once Phase 5/7 endpoints exist.
-- Because the demo path does not use Supabase, E2E can run against a real local API + PostgreSQL with no live Supabase project. Normal authenticated tests keep their existing harness.
+- Demo entry works when normal Supabase config is absent but API/demo configured.
+- Persistent synthetic banner; no real tenant data; no fabricated totals; no claim of real payment.
+- 360/390/desktop layout; token in sessionStorage; expiry/exit; reset creates a new session.
+- Full confirmation/balance/receipt after Phase 5/7.
+- Because demo does not use Supabase, E2E can use a real local API + PostgreSQL while normal-auth E2E keeps its mocked/profile harness.
 
-### Adversarial cases
+## 11. Implementation sequence and complexity
 
-- Forged/expired/replayed tokens; token from another session; client workspace ID substitution; demo token on normal `/workspaces`; normal token on `/demo`; direct SQL with app role; cross-session and real-tenant isolation; rate-limit bypass; cleanup targeting a real workspace; template modification; API response leakage.
+1. **Security review of this ADR and threat model** (required before code).
+2. **Migration:** demo template, demo sessions/rate events, actor type, NOLOGIN roles, fixed functions, demo-only RLS policies, grants/revokes, indexes, reversible tests.
+3. **Backend:** token/hash/session service, demo auth dependency, demo-only routes, trusted proxy/rate/capacity, cleanup CLI/worker, audit, tests.
+4. **Frontend:** independent config gating, demo entry, demo token mode, sessionStorage, banner/exit/reset, unit/E2E.
+5. **Phase 5/7 integration:** shared reconciliation confirm/allocation/receipt services with demo actor; no parallel financial workflow.
+6. **Phase 8/9:** adversarial security suite, abuse/load testing, cleanup monitoring, public enablement.
 
-## 10. Implementation sequence and complexity
+Estimated effort: **8–12 engineer-days** plus security review and Phase 5/7 dependencies. The highest-risk areas are the NOLOGIN provisioner function, token-hash-bound RLS, and multi-instance issuance/cleanup.
 
-**Prerequisite:** Phase 5 reconciliation confirmation/allocation and Phase 7 receipt state must exist for the complete demo journey. The boundary itself can be implemented before those, but public demo entry should remain disabled until the full flow is real.
+## 12. Explicit limitations and remaining risks
 
-1. **ADR review/security sign-off** (this document).
-2. **Migration `0004_demo_boundary`:** demo tables, functions, actor type, RLS policies, grants, indexes, reversible review.
-3. **Backend demo module:** opaque token issuance, session resolution, demo-only dependency/context, demo API namespace, rate limiting, cleanup command, tests.
-4. **Frontend demo entry:** explicit demo-token client mode, sessionStorage lifecycle, banner, reset/exit, tests, browser evidence.
-5. **Phase 5/7 integration:** reuse reconciliation confirmation, balance, and receipt services with a demo actor; no parallel fake workflow.
-6. **Deployment:** enable `DEMO_ENABLED`, cleanup worker/schedule, monitoring, load/abuse tests, disable switch.
+- This ADR is a **proposal**. No demo route, token, RLS policy, migration, or frontend path is implemented or exposed.
+- No complete demo can be delivered before Phase 5 confirmation/allocation and Phase 7 receipt APIs exist. Phase 3 remains in progress and its end-to-end demo criterion remains unmet.
+- Normal Supabase/JWKS verification remains unverified live; the demo recommendation intentionally avoids that dependency but does not solve normal-auth verification.
+- Opaque bearer tokens are replayable until expiry; TTL, revocation, synthetic-only scope, and rate limits reduce but do not eliminate this. HTTPS and no token logging are mandatory.
+- A caller with the server-only `dueboard_app` DB credential and a valid token hash could forge RLS context; RLS cannot prove API origin. The app DB credential must remain server-only and uncompromised.
+- A bug in a SECURITY DEFINER function or a permissions mistake could expose demo/session operations; least-privilege roles, fixed SQL, and adversarial tests are required before approval.
+- Per-session cloning consumes DB rows; cleanup is an operational dependency. The demo must not be enabled without a working cleanup job and capacity alerts.
+- Proxy IP handling must be configured correctly; spoofed headers otherwise defeat per-IP limits, though global caps remain.
+- No formal penetration test, live abuse test, or load test has been performed. These are required before public launch.
+- Browser tests for the demo cannot use a live Supabase project and are not yet implemented; the design can be tested against local PostgreSQL/API once built.
+- If any assumption fails, keep `DEMO_ENABLED=false`; do not fall back to a shared or privileged demo.
 
-Estimated effort: **6–10 engineer-days** plus security review, depending on clone-function/RLS complexity and Phase 5/7 readiness. The highest-risk work is the security-definer clone function and the additive demo RLS matrix; both require dedicated adversarial tests.
+## 13. Recommendation summary
 
-## 11. Explicit limitations and non-goals
+Adopt **B + C** only after security review:
 
-- This ADR is a decision, not an implementation. **No production authorization code or demo exposure is changed by this task.**
-- The full demo acceptance cannot be met in Phase 3 alone: the backend has no reconciliation confirm/allocation/receipt endpoints yet. This ADR fixes the authorization design; the workflow depends on Phase 5/7.
-- No live Supabase project is required for the recommended demo path, but normal authenticated sign-in and live JWKS verification remain unverified without a project.
-- Opaque bearer tokens are replayable until expiry; the design limits this with short TTL, revocation, synthetic-only data, and rate limits. Do not use this token for real tenants.
-- Per-session cloning consumes database rows; caps and cleanup are mandatory. A single shared demo is intentionally rejected.
-- The cleanup job is a required operational component; until Phase 7/9 scheduling exists, the demo must not be enabled without a manual cleanup procedure.
-- The template remains a synthetic hidden workspace; if its seed version changes, provisioning must be versioned and old sessions invalidated.
-- No AI write authority, no service-role browser access, no BYPASSRLS, no shared privileged credentials, and no ordinary tenant exposure.
-- A formal penetration test and live abuse testing are still required before a public launch.
+- opaque, short-lived, revocable demo token; hash-only storage;
+- per-session synthetic workspace cloned by a dedicated NOLOGIN provisioner;
+- separate demo auth/API, token-hash-bound demo RLS, and additive demo policies;
+- multi-instance DB-backed rate/capacity and trusted-proxy handling;
+- dedicated cleanup role/worker and no global reset;
+- explicit Phase 3 authorization criterion and separate Phase 5/7 end-to-end criteria.
 
-## 12. Recommendation summary
-
-**Adopt B + C:** opaque server-issued demo credential, per-session synthetic workspace clone, explicit demo-only API/auth context, additive demo-only RLS policies, revoked/expired session checks, rate limits, audit actor `demo`, and scheduled cleanup.
-
-This is safer than Supabase anonymous auth (no unavailable provider dependency, fewer anonymous-account controls), safer than a single server token over a shared demo (no cross-visitor financial collisions), and the only option that supports the required confirmation journey without weakening ordinary tenant isolation. It does not require a live Supabase project, but the complete demo workflow remains blocked until Phase 5/7 APIs exist.
+This is safer than Supabase anonymous auth (removes an unavailable provider dependency and anonymous-account abuse), safer than a shared demo (eliminates concurrent financial collisions and global resets), and preserves the existing tenant isolation and financial truth boundaries. It does not require a live Supabase project for the demo, but the full demo journey remains blocked until Phase 5/7.
