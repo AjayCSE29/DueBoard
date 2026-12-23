@@ -43,6 +43,7 @@ export function fakeAuth(overrides: Partial<AuthContextValue> = {}): AuthContext
     enterDemo: () => Promise.resolve(),
     exitDemo: () => Promise.resolve({ confirmed: true }),
     resetDemo: () => Promise.resolve(),
+    retryDemoRestore: () => Promise.resolve(),
     handleUnauthorized: () => undefined,
     dismissDemoNotice: () => undefined,
     getCredential: () => Promise.resolve({ type: 'bearer', token: 'test-token' }),

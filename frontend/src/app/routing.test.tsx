@@ -11,6 +11,7 @@ import type { AppEnv } from '../lib/env'
 import { createQueryClient } from '../lib/query-client'
 import { ApiProvider } from './api-provider'
 import { ApiError } from '../lib/api-client'
+import { DemoStorageUnavailableError } from '../lib/demo-session'
 import { appRoutes } from './router'
 
 const env: AppEnv = {
@@ -335,6 +336,59 @@ describe('demo entry errors', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(expected)
     expect(screen.queryByText('Internal demo error')).not.toBeInTheDocument()
+  })
+
+  it('shows retryable verification-unavailable state without issuing a new demo', async () => {
+    const user = userEvent.setup()
+    const retryDemoRestore = vi.fn(() => Promise.resolve())
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/sign-in'] })
+    render(
+      <AuthContext.Provider
+        value={fakeAuth({
+          mode: 'demo_unavailable',
+          status: 'demo_unavailable',
+          session: null,
+          user: null,
+          demoEntryEnabled: true,
+          normalAuthConfigured: false,
+          demoNotice:
+            'We could not verify your stored demo session. The session may still be valid; retry verification when the backend is available.',
+          retryDemoRestore,
+        })}
+      >
+        <RouterProvider router={router} />
+      </AuthContext.Provider>,
+    )
+
+    expect(await screen.findByText('Demo session verification unavailable')).toBeVisible()
+    expect(screen.getByText(/could not verify your stored demo session/i)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Try synthetic demo/i })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Retry verification' }))
+    expect(retryDemoRestore).toHaveBeenCalledOnce()
+  })
+
+  it('shows an actionable message when browser storage is unavailable', async () => {
+    const user = userEvent.setup()
+    const enterDemo = vi.fn(() => Promise.reject(new DemoStorageUnavailableError()))
+    const router = createMemoryRouter(appRoutes, { initialEntries: ['/sign-in'] })
+    render(
+      <AuthContext.Provider
+        value={fakeAuth({
+          status: 'unauthenticated',
+          session: null,
+          user: null,
+          demoEntryEnabled: true,
+          enterDemo,
+        })}
+      >
+        <RouterProvider router={router} />
+      </AuthContext.Provider>,
+    )
+
+    await user.click(await screen.findByRole('button', { name: /Try synthetic demo/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/session storage is unavailable/i)
   })
 
   it('shows an honest disabled state when the frontend entry hint is off', async () => {

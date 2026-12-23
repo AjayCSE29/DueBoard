@@ -125,6 +125,72 @@ test.describe('synthetic demo frontend', () => {
     await expect(page).toHaveURL(/\/sign-in/)
   })
 
+  test('transient verification outage retains the token and retries the same session', async ({
+    page,
+  }) => {
+    const { clientIp } = await configureDemoPage(page)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await goToDemoSignIn(page)
+    await enterDemo(page)
+    const token = await demoToken(page)
+    expect(token).not.toBe('')
+
+    let issueRequests = 0
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/v1/demo/sessions')) {
+        issueRequests += 1
+      }
+    })
+
+    let outage = true
+    await page.route('**/api/v1/demo/session', async (route) => {
+      if (outage && route.request().method() === 'GET') {
+        await route.fulfill({
+          status: 503,
+          contentType: 'application/json',
+          headers: {
+            'access-control-allow-origin': 'http://127.0.0.1:4330',
+            'access-control-allow-headers': 'x-demo-token,content-type',
+          },
+          body: JSON.stringify({
+            error: { code: 'demo_unavailable', message: 'Temporarily unavailable.' },
+          }),
+        })
+        return
+      }
+      await route.continue({
+        headers: { ...route.request().headers(), 'x-forwarded-for': clientIp },
+      })
+    })
+
+    await page.reload()
+    await expect(page).toHaveURL(/\/sign-in/)
+    await expect(page.getByText('Demo session verification unavailable')).toBeVisible()
+    expect(await demoToken(page)).toBe(token)
+    await page.screenshot({
+      path: `${EVIDENCE}/desktop-demo-verification-unavailable.png`,
+      fullPage: true,
+    })
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await page.getByRole('button', { name: 'Retry verification' }).click()
+      await expect(page.getByText(/could not verify your stored demo session/i)).toBeVisible()
+      expect(await demoToken(page)).toBe(token)
+    }
+
+    outage = false
+    await page.getByRole('button', { name: 'Retry verification' }).click()
+    await expect(page.getByRole('region', { name: 'Synthetic demo session' })).toBeVisible()
+    expect(await demoToken(page)).toBe(token)
+    expect(issueRequests).toBe(0)
+
+    await page
+      .getByRole('region', { name: 'Synthetic demo session' })
+      .getByRole('button', { name: 'Exit demo' })
+      .click()
+    await expect(page).toHaveURL(/\/sign-in/)
+  })
+
   test('an invalid or expired stored token is cleared honestly', async ({ page }) => {
     const { clientIp } = await configureDemoPage(page)
     await page.setViewportSize({ width: 390, height: 844 })

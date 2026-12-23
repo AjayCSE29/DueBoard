@@ -211,7 +211,7 @@ A change is mergeable only when:
 | Demo session API | Complete locally | 17 FastAPI/PostgreSQL tests: issue/status/revoke/reset, auth separation, rate/capacity, proxy/IP, context binding, rollback, cache/Retry-After headers, error redaction |
 | Demo proxy/IP resolution | Complete locally | 6 unit tests for trusted/untrusted peers, IPv4/IPv6, malformed/ambiguous chains, HMAC stability |
 | Demo cleanup CLI | Complete locally | 6 tests: executor-only URL, role verification, bounded batch, missing config, sanitized output |
-| Demo frontend mode | Complete locally | 86 Vitest tests and 16 Playwright tests (normal + real-backend demo); sessionStorage lifecycle, mode isolation, banner, restore/reset/exit, 360/390/desktop |
+| Demo frontend mode | Complete locally | 102 Vitest tests and 17 Playwright tests (normal + real-backend demo); sessionStorage lifecycle, mode isolation, transient-outage retry, storage preflight, banner, restore/reset/exit, 360/390/desktop |
 | Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
 | Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
 | CI | Complete | Phase 3 push [51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) and PR [51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) passed, including Playwright |
@@ -315,9 +315,9 @@ Observed locally:
 
 ```text
 backend pytest -q                    219 passed, 1 third-party warning
-frontend Vitest                     86 passed (12 files)
+frontend Vitest                     102 passed (12 files)
 frontend production build           passed
-Playwright normal + demo            16 passed (normal intercepted identity API; demo real backend/PostgreSQL)
+Playwright normal + demo            17 passed (normal intercepted identity API; demo real backend/PostgreSQL)
 scripts/check.sh                    all backend + frontend checks passed
 ```
 
@@ -328,6 +328,9 @@ Phase 3C adds frontend unit/service and browser coverage for:
 - `sessionStorage`-only token storage with no localStorage writes;
 - hash/token non-exposure in service return values and logs;
 - issue, restore, invalid/expired/revoked handling, reset replacement, and exit clearing;
+- retention of valid-looking tokens across 503/429/500/network/invalid-response outages;
+- manual retry verification using the same token, with no replacement session issuance;
+- sessionStorage preflight for getter/write/capacity failures and post-issuance revocation;
 - demo-mode routing, persistent synthetic banner, backend-pending demo screens, and safe Settings;
 - 503/429 demo-entry error messages without internal SQL text;
 - normal authentication regression coverage.

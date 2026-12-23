@@ -181,7 +181,7 @@ No phase may be skipped. Do not start Phase 10 while any P0 (Phases 1–9) crite
 - CI passed on the Phase 3 branch and pull request: [run 51304977948](https://github.com/AjayCSE29/DueBoard/actions/runs/51304977948) (push) and [run 51304988886](https://github.com/AjayCSE29/DueBoard/actions/runs/51304988886) (PR). Frontend ran unit/build/Playwright browser tests; backend remained green through `0003`.
 - Phase 3A local evidence: 182 backend tests passed, including 23 adversarial demo database tests; `0004` upgraded, downgraded to `0003`, and re-upgraded with no drift. Fresh PostgreSQL 16 role bootstrap and migrations were also exercised.
 - Phase 3B local evidence: 217 backend tests passed, including API, proxy/IP, CLI, and 26 demo database tests; `0005` upgraded, downgraded to `0004`, and re-upgraded with no drift. The demo remains disabled by default.
-- Phase 3C local evidence: 219 backend tests, 86 frontend Vitest tests, and 16 Playwright tests passed. Demo Playwright used a real FastAPI/PostgreSQL backend and a demo-only Vite server without Supabase; evidence is in `docs/evidence/phase3c/`. Branch/PR CI evidence is recorded on the pull request after pushing.
+- Phase 3C local evidence: 219 backend tests, 102 frontend Vitest tests, and 17 Playwright tests passed. Demo Playwright used a real FastAPI/PostgreSQL backend and a demo-only Vite server without Supabase; evidence is in `docs/evidence/phase3c/`. Branch/PR CI evidence is recorded on the pull request after pushing.
 
 ### Demo phase ownership
 

@@ -11,6 +11,7 @@ import { Field } from '../../components/ui/field'
 import { Input } from '../../components/ui/input'
 import { LoadingPage } from '../../app/loading-page'
 import { ApiError } from '../../lib/api-client'
+import { DemoStorageUnavailableError } from '../../lib/demo-session'
 import { useAuth } from './auth-context'
 
 const signInSchema = z.object({
@@ -21,6 +22,7 @@ const signInSchema = z.object({
 type SignInValues = z.infer<typeof signInSchema>
 
 function demoErrorMessage(error: unknown): string {
+  if (error instanceof DemoStorageUnavailableError) return error.message
   if (error instanceof ApiError) {
     if (error.status === 503) {
       return 'The synthetic demo is not available right now. Please try again later.'
@@ -39,6 +41,7 @@ export function SignInPage() {
   const [formError, setFormError] = useState<string | null>(null)
   const [demoError, setDemoError] = useState<string | null>(null)
   const [demoStarting, setDemoStarting] = useState(false)
+  const [retryVerifying, setRetryVerifying] = useState(false)
   const {
     register,
     handleSubmit,
@@ -68,6 +71,15 @@ export function SignInPage() {
     }
   })
 
+  const retryVerification = async () => {
+    setRetryVerifying(true)
+    try {
+      await auth.retryDemoRestore()
+    } finally {
+      setRetryVerifying(false)
+    }
+  }
+
   const startDemo = async () => {
     setDemoError(null)
     setDemoStarting(true)
@@ -80,6 +92,8 @@ export function SignInPage() {
       setDemoStarting(false)
     }
   }
+
+  const verificationUnavailable = auth.mode === 'demo_unavailable'
 
   return (
     <main className="grid min-h-screen bg-[#FAFAF5] lg:grid-cols-[minmax(0,1fr)_28rem]">
@@ -112,7 +126,7 @@ export function SignInPage() {
             </p>
           </div>
 
-          {auth.demoNotice ? (
+          {auth.demoNotice && !verificationUnavailable ? (
             <p
               className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
               role="status"
@@ -128,7 +142,7 @@ export function SignInPage() {
             </p>
           ) : null}
 
-          {auth.normalAuthConfigured ? (
+          {auth.normalAuthConfigured && !verificationUnavailable ? (
             <form onSubmit={(event) => void onSubmit(event)} className="mt-6 space-y-4" noValidate>
               <Field label="Email" htmlFor="sign-in-email" error={errors.email?.message}>
                 <Input
@@ -163,7 +177,7 @@ export function SignInPage() {
                 <ArrowRight aria-hidden="true" className="size-4" />
               </Button>
             </form>
-          ) : (
+          ) : verificationUnavailable ? null : (
             <p className="mt-6 rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm leading-6 text-neutral-700">
               Normal account sign-in is not configured in this build. Use the synthetic demo below.
             </p>
@@ -172,9 +186,33 @@ export function SignInPage() {
           <div className="mt-6 border border-neutral-200 bg-white p-4">
             <div className="flex items-center gap-2">
               <FlaskConical aria-hidden="true" className="size-4 text-amber-700" />
-              <h2 className="text-sm font-semibold text-[#333333]">Synthetic demo entry</h2>
+              <h2 className="text-sm font-semibold text-[#333333]">
+                {verificationUnavailable
+                  ? 'Demo session verification unavailable'
+                  : 'Synthetic demo entry'}
+              </h2>
             </div>
-            {auth.demoEntryEnabled ? (
+            {verificationUnavailable ? (
+              <>
+                <p className="mt-1 text-sm leading-6 text-neutral-600">
+                  {auth.demoNotice ??
+                    'We could not verify your stored demo session. The session was not discarded.'}
+                </p>
+                <p className="mt-2 text-xs leading-5 text-neutral-500">
+                  Your stored token remains in this tab. Retry verification before starting a new
+                  demo.
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="mt-3 w-full"
+                  onClick={() => void retryVerification()}
+                  loading={retryVerifying}
+                >
+                  Retry verification
+                </Button>
+              </>
+            ) : auth.demoEntryEnabled ? (
               <>
                 <p className="mt-1 text-sm leading-6 text-neutral-600">
                   Explore the application shell with a temporary, isolated synthetic workspace. No

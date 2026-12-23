@@ -4,8 +4,9 @@ import { createContext, useContext } from 'react'
 import type { ApiCredential } from '../../lib/api-client'
 import type { DemoSessionSummary } from '../../lib/demo-session'
 
-export type AuthMode = 'restoring' | 'normal' | 'demo'
-export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'demo'
+export type AuthMode = 'restoring' | 'normal' | 'demo' | 'demo_unavailable'
+export type AuthStatus =
+  'loading' | 'authenticated' | 'unauthenticated' | 'demo' | 'demo_unavailable'
 
 export interface AuthContextValue {
   mode: AuthMode
@@ -21,6 +22,7 @@ export interface AuthContextValue {
   enterDemo: () => Promise<void>
   exitDemo: () => Promise<DemoRevokeResult>
   resetDemo: () => Promise<void>
+  retryDemoRestore: () => Promise<void>
   handleUnauthorized: () => void
   dismissDemoNotice: () => void
   getCredential: () => Promise<ApiCredential | null>

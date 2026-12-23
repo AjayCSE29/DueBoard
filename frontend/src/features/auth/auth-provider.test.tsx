@@ -83,6 +83,9 @@ function Probe() {
       <button type="button" onClick={() => void auth.enterDemo()}>
         Enter demo
       </button>
+      <button type="button" onClick={() => void auth.retryDemoRestore()}>
+        Retry demo
+      </button>
       <button
         type="button"
         onClick={() => {
@@ -210,6 +213,71 @@ describe('AuthProvider', () => {
 
     await waitFor(() => expect(screen.getByText('mode:demo')).toBeVisible())
     expect(mockedCreateSupabaseClient).not.toHaveBeenCalled()
+  })
+
+  it('retains a token after a transient restore outage and retries the same session', async () => {
+    const user = userEvent.setup()
+    window.sessionStorage.setItem(DEMO_TOKEN_STORAGE_KEY, 'recoverable-token')
+    const fetchMock = vi
+      .fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'demo_unavailable', message: 'No.' } }, 503),
+      )
+      .mockResolvedValue(
+        jsonResponse({
+          expires_at: '2030-01-01T00:00:00+00:00',
+          seed_version: 'demo.v1',
+          label: 'Synthetic demo — not real data',
+          active: true,
+        }),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <AuthProvider env={demoOnlyEnv}>
+        <Probe />
+      </AuthProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByText('mode:demo_unavailable')).toBeVisible())
+    expect(screen.getByText(/could not verify your stored demo session/i)).toBeVisible()
+    expect(window.sessionStorage.getItem(DEMO_TOKEN_STORAGE_KEY)).toBe('recoverable-token')
+
+    await user.click(screen.getByRole('button', { name: 'Retry demo' }))
+
+    await waitFor(() => expect(screen.getByText('mode:demo')).toBeVisible())
+    expect(window.sessionStorage.getItem(DEMO_TOKEN_STORAGE_KEY)).toBe('recoverable-token')
+    expect(screen.queryByText('recoverable-token')).not.toBeInTheDocument()
+    expect(window.localStorage.length).toBe(0)
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init?.method ?? 'GET').toBe('GET')
+    }
+  })
+
+  it('keeps retry available after repeated transient failures without issuing a session', async () => {
+    const user = userEvent.setup()
+    window.sessionStorage.setItem(DEMO_TOKEN_STORAGE_KEY, 'recoverable-token')
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      () =>
+        Promise.resolve(jsonResponse({ error: { code: 'demo_unavailable', message: 'No.' } }, 503)),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(
+      <AuthProvider env={demoOnlyEnv}>
+        <Probe />
+      </AuthProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByText('mode:demo_unavailable')).toBeVisible())
+    await user.click(screen.getByRole('button', { name: 'Retry demo' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(screen.getByText('mode:demo_unavailable')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Retry demo' })).toBeVisible()
+    expect(window.sessionStorage.getItem(DEMO_TOKEN_STORAGE_KEY)).toBe('recoverable-token')
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init?.method ?? 'GET').toBe('GET')
+    }
   })
 
   it('clears an invalid stored demo token and reports it honestly', async () => {

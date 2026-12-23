@@ -3,6 +3,17 @@ import { z } from 'zod'
 import { ApiClient, ApiError, type ApiCredential } from './api-client'
 
 export const DEMO_TOKEN_STORAGE_KEY = 'dueboard.demoToken'
+export const DEMO_TOKEN_LENGTH = 64
+const DEMO_TOKEN_PROBE_KEY = `${DEMO_TOKEN_STORAGE_KEY}.probe`
+
+export class DemoStorageUnavailableError extends Error {
+  constructor() {
+    super(
+      'Browser session storage is unavailable, so the demo session cannot be stored safely. Enable session storage for this site and try again.',
+    )
+    this.name = 'DemoStorageUnavailableError'
+  }
+}
 
 const demoSessionResponseSchema = z.object({
   token: z.string().min(1),
@@ -28,6 +39,7 @@ export interface DemoSessionSummary {
 export interface DemoTokenStore {
   hasToken: () => boolean
   read: () => string | null
+  assertWritable: (expectedLength: number) => void
   write: (token: string) => void
   clear: () => void
 }
@@ -54,7 +66,13 @@ export function createDemoTokenStore(
   storage: Storage | null = defaultSessionStorage(),
 ): DemoTokenStore {
   return {
-    hasToken: () => Boolean(storage?.getItem(DEMO_TOKEN_STORAGE_KEY)),
+    hasToken: () => {
+      try {
+        return Boolean(storage?.getItem(DEMO_TOKEN_STORAGE_KEY))
+      } catch {
+        return false
+      }
+    },
     read: () => {
       try {
         return storage?.getItem(DEMO_TOKEN_STORAGE_KEY) ?? null
@@ -62,9 +80,31 @@ export function createDemoTokenStore(
         return null
       }
     },
+    assertWritable: (expectedLength) => {
+      if (!storage) throw new DemoStorageUnavailableError()
+      const probe = 'x'.repeat(Math.max(1, expectedLength))
+      try {
+        storage.setItem(DEMO_TOKEN_PROBE_KEY, probe)
+        if (storage.getItem(DEMO_TOKEN_PROBE_KEY) !== probe) {
+          throw new Error('Storage probe read failed.')
+        }
+        storage.removeItem(DEMO_TOKEN_PROBE_KEY)
+      } catch {
+        try {
+          storage.removeItem(DEMO_TOKEN_PROBE_KEY)
+        } catch {
+          // The storage is already unusable; there is nothing else to clean up.
+        }
+        throw new DemoStorageUnavailableError()
+      }
+    },
     write: (token) => {
-      if (!storage) throw new Error('Browser session storage is unavailable.')
-      storage.setItem(DEMO_TOKEN_STORAGE_KEY, token)
+      if (!storage) throw new DemoStorageUnavailableError()
+      try {
+        storage.setItem(DEMO_TOKEN_STORAGE_KEY, token)
+      } catch {
+        throw new DemoStorageUnavailableError()
+      }
     },
     clear: () => {
       try {
@@ -89,10 +129,12 @@ function summary(value: {
 }
 
 export class DemoSessionService {
+  private readonly baseUrl: string
   private readonly client: ApiClient
   private readonly store: DemoTokenStore
 
   constructor(baseUrl: string, store: DemoTokenStore = createDemoTokenStore()) {
+    this.baseUrl = baseUrl
     this.store = store
     this.client = new ApiClient({
       baseUrl,
@@ -114,11 +156,20 @@ export class DemoSessionService {
   }
 
   async issue(): Promise<DemoSessionSummary> {
+    this.store.assertWritable(DEMO_TOKEN_LENGTH)
     const response = await this.client.request('/api/v1/demo/sessions', demoSessionResponseSchema, {
       method: 'POST',
       auth: 'none',
     })
-    this.store.write(response.token)
+    try {
+      this.store.write(response.token)
+      if (this.store.read() !== response.token) {
+        throw new DemoStorageUnavailableError()
+      }
+    } catch {
+      await this.revokeIssuedToken(response.token)
+      throw new DemoStorageUnavailableError()
+    }
     return summary(response)
   }
 
@@ -128,8 +179,8 @@ export class DemoSessionService {
       const response = await this.client.request('/api/v1/demo/session', demoSessionStatusSchema)
       return { status: 'active', session: summary(response) }
     } catch (error) {
-      this.store.clear()
       if (error instanceof ApiError && error.status === 401) {
+        this.store.clear()
         return {
           status: 'invalid',
           message: 'Your synthetic demo session expired or is no longer valid.',
@@ -137,19 +188,41 @@ export class DemoSessionService {
       }
       return {
         status: 'unavailable',
-        message: 'The synthetic demo session could not be verified. Please start a new demo.',
+        message:
+          'We could not verify your stored demo session. The session may still be valid; retry verification when the backend is available.',
       }
     }
   }
 
+  private async revokeIssuedToken(token: string): Promise<void> {
+    try {
+      const client = new ApiClient({
+        baseUrl: this.baseUrl,
+        getCredential: () => Promise.resolve({ type: 'demo', token }),
+      })
+      await client.requestVoid('/api/v1/demo/session', { method: 'DELETE' })
+    } catch {
+      // Best effort: the token is never returned to the caller or logged.
+    }
+  }
+
   async reset(): Promise<DemoSessionSummary> {
+    this.store.assertWritable(DEMO_TOKEN_LENGTH)
     try {
       const response = await this.client.request(
         '/api/v1/demo/session/reset',
         demoSessionResponseSchema,
         { method: 'POST' },
       )
-      this.store.write(response.token)
+      try {
+        this.store.write(response.token)
+        if (this.store.read() !== response.token) {
+          throw new DemoStorageUnavailableError()
+        }
+      } catch {
+        await this.revokeIssuedToken(response.token)
+        throw new DemoStorageUnavailableError()
+      }
       return summary(response)
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) this.store.clear()

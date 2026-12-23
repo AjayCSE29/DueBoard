@@ -60,16 +60,24 @@ export function AuthProvider({ env, children }: { env: AppEnv; children: ReactNo
           return
         }
         setDemo(null)
+        if (result.status === 'unavailable') {
+          setMode('demo_unavailable')
+          setStatus('demo_unavailable')
+          setDemoNotice(result.message)
+          return
+        }
         setMode('normal')
         setStatus(normalAuthConfigured ? 'loading' : 'unauthenticated')
-        setDemoNotice(result.status === 'missing' ? null : result.message)
+        setDemoNotice(result.status === 'invalid' ? result.message : null)
       })
       .catch(() => {
         if (!active) return
         setDemo(null)
-        setMode('normal')
-        setStatus(normalAuthConfigured ? 'loading' : 'unauthenticated')
-        setDemoNotice('The synthetic demo session could not be verified. Please start again.')
+        setMode('demo_unavailable')
+        setStatus('demo_unavailable')
+        setDemoNotice(
+          'We could not verify your stored demo session. The session may still be valid; retry verification when the backend is available.',
+        )
       })
     return () => {
       active = false
@@ -118,6 +126,9 @@ export function AuthProvider({ env, children }: { env: AppEnv; children: ReactNo
   }, [supabase])
 
   const enterDemo = useCallback(async () => {
+    if (demoService.hasStoredToken()) {
+      throw new Error('Verify or clear the stored demo session before starting a new one.')
+    }
     const issued = await demoService.issue()
     setDemo(issued)
     setDemoNotice(null)
@@ -168,6 +179,27 @@ export function AuthProvider({ env, children }: { env: AppEnv; children: ReactNo
     void signOut()
   }, [demoService, mode, signOut, normalAuthConfigured])
 
+  const retryDemoRestore = useCallback(async () => {
+    const result = await demoService.restore()
+    if (result.status === 'active') {
+      setDemo(result.session)
+      setDemoNotice(null)
+      setMode('demo')
+      setStatus('demo')
+      return
+    }
+    setDemo(null)
+    if (result.status === 'unavailable') {
+      setMode('demo_unavailable')
+      setStatus('demo_unavailable')
+      setDemoNotice(result.message)
+      return
+    }
+    setMode('normal')
+    setStatus(normalAuthConfigured ? 'loading' : 'unauthenticated')
+    setDemoNotice(result.status === 'invalid' ? result.message : null)
+  }, [demoService, normalAuthConfigured])
+
   const dismissDemoNotice = useCallback(() => setDemoNotice(null), [])
 
   const getCredential = useCallback(async (): Promise<ApiCredential | null> => {
@@ -193,6 +225,7 @@ export function AuthProvider({ env, children }: { env: AppEnv; children: ReactNo
       enterDemo,
       exitDemo,
       resetDemo,
+      retryDemoRestore,
       handleUnauthorized,
       dismissDemoNotice,
       getCredential,
@@ -210,6 +243,7 @@ export function AuthProvider({ env, children }: { env: AppEnv; children: ReactNo
       enterDemo,
       exitDemo,
       resetDemo,
+      retryDemoRestore,
       handleUnauthorized,
       dismissDemoNotice,
       getCredential,
