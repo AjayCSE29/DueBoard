@@ -125,3 +125,33 @@ def test_rejects_wildcard_cors_origin() -> None:
         assert "CORS" in str(exc)
     else:
         raise AssertionError("Wildcard CORS origins must be rejected.")
+
+
+def test_supabase_auth_urls_are_derived_from_project_url() -> None:
+    settings = Settings(
+        _env_file=None,
+        environment="test",
+        supabase_url="https://project.supabase.co/",
+    )
+
+    assert settings.resolved_supabase_auth() == (
+        "https://project.supabase.co/auth/v1",
+        "https://project.supabase.co/auth/v1/.well-known/jwks.json",
+        "authenticated",
+    )
+
+
+def test_production_requires_supabase_auth_configuration() -> None:
+    settings = Settings(
+        _env_file=None,
+        environment="production",
+        database_url="postgresql+psycopg://dueboard_app:secret@db.example/dueboard",
+        supabase_url=None,
+    )
+
+    try:
+        settings.validate_startup()
+    except ValueError as exc:
+        assert "SUPABASE_URL" in str(exc)
+    else:
+        raise AssertionError("Production startup without Supabase auth must fail.")

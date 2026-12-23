@@ -1,7 +1,7 @@
 # DueBoard — Testing Strategy
 
-**Version:** 0.2 (Phase 1)
-**Status:** Foundation tests are implemented and were executed locally. Domain, financial-invariant, RLS, and end-to-end matrices remain planned for later phases. Evidence is recorded only after a test suite has actually run.
+**Version:** 0.3 (Phase 2)
+**Status:** Database, RLS, JWT, workspace authorization, constraint, seed, audit, and outbox tests are implemented and executed locally. Financial workflows, uploads, reconciliation, and E2E remain later phases. Live Supabase verification was not possible.
 
 ## 1. Principles
 
@@ -34,7 +34,9 @@
 - **E2E:** seeded local stack with synthetic data; demo workspace and a second workspace for isolation tests.
 - **AI:** recorded/mocked provider responses. A separate, explicitly manual evaluation may call the real provider during development, but CI does not.
 
-Phase 1 tests do not require a database for liveness, error, request-ID, CORS, or configuration behavior. The real-database readiness check runs when `DATABASE_URL` is configured and otherwise skips. CI configures PostgreSQL, and `scripts/check.sh` requires a configured migration URL and a reachable database so the normal verification path cannot silently omit it.
+Phase 1 tests do not require a database for liveness, error, request-ID, CORS, or configuration behavior. Phase 2 integration tests require both `DATABASE_URL` (the real `dueboard_app` role) and `MIGRATION_DATABASE_URL` (the migrator). They fail with a clear message if the schema is not migrated, and `scripts/check.sh` requires both URLs so the full-database path is not silently skipped.
+
+RLS tests intentionally run as `dueboard_app`, never as the migrator or a superuser. They create two independent workspaces with separate users. JWKS tests use generated ES256/RS256 keys and a mocked HTTP transport; no live Supabase request is made.
 
 ## 4. Financial test matrix
 
@@ -195,44 +197,43 @@ A change is mergeable only when:
 | Area | Status | Evidence |
 |---|---|---|
 | Phase 0 documentation | Complete | Files in `docs/`; no code tests applicable |
-| Frontend foundation | Complete locally | Format, ESLint, TypeScript, Vitest (11), production build |
-| Backend foundation | Complete locally | Ruff format/lint, strict mypy (14 files), pytest (17) |
-| PostgreSQL roles | Complete locally | `dueboard_app` and `dueboard_migrator` have `rolbypassrls = false` |
-| Alembic baseline | Complete locally | `0001_baseline` upgrade → downgrade base → upgrade |
-| CI | Complete | Frontend and backend jobs passed: [run 51292173523](https://github.com/AjayCSE29/DueBoard/actions/runs/51292173523) |
-| Database/RLS tests | Deferred to Phase 2 | — |
-| Financial invariants | Deferred to Phases 4–8 | — |
+| Frontend foundation | Complete | Format, ESLint, TypeScript, Vitest (11), production build |
+| Backend foundation | Complete | Ruff format/lint, strict mypy (53 files), pytest |
+| PostgreSQL roles | Complete locally | `dueboard_app` non-owner/`NOBYPASSRLS`; migrator non-bypass |
+| Alembic schema | Complete locally | `0002_identity_schema` clean upgrade, downgrade to base, re-upgrade |
+| Schema constraints | Complete | 9 tests covering money, statuses, uniqueness, periods, cross-tenant FKs |
+| RLS isolation | Complete locally | 76 tests as `dueboard_app` across all 16 tables |
+| JWT security | Complete (mocked) | 23 tests: ES256/RS256 and negative/rotation/cache cases |
+| Identity API | Complete locally | 10 tests: 401, valid token, membership, isolation, workspace creation |
+| Demo seed | Complete locally | 6 tests: idempotency, reset scope, production refusal, synthetic data |
+| Audit/outbox | Complete locally | 8 tests: sequence, context, sensitive data, rollback, append-only |
+| Live Supabase JWKS | **Not performed** | No project/credentials; explicit limitation |
+| CI | Pending | Phase 2 branch run pending |
+| Financial workflows | Deferred to Phases 4–8 | — |
 | E2E | Deferred to Phase 5/8 | — |
 | AI evaluation | Deferred to Phase 6 | — |
 
-### Phase 1 execution (23 December 2026)
+### Phase 2 execution (23 December 2026)
 
 Observed locally:
 
 ```text
-Frontend
-  npm ci                      passed (227 packages installed)
-  npm run format:check        passed
-  npm run lint                passed
-  npm run type-check          passed
-  npm run test                1 file, 11 tests passed
-  npm run build               passed (Vite 8.4.5)
-
 Backend
-  uv sync --frozen --python 3.13   passed (Python 3.13.18)
-  uv run ruff format --check .     passed
-  uv run ruff check .              passed
-  uv run mypy app                  passed, 14 source files
-  uv run pytest -q                 17 passed, 1 third-party deprecation warning
-  uv run alembic upgrade head      passed, 0001_baseline
-  uv run alembic downgrade base    passed, version table empty
-  uv run alembic upgrade head      passed, 0001_baseline
+  uv sync --frozen --python 3.13   passed (44 packages)
+  ruff format --check .            passed (68 files)
+  ruff check .                     passed
+  mypy app                         passed (53 files)
+  pytest -q                        151 passed, 1 third-party warning
+  alembic check                    No new upgrade operations detected
+  clean database 0002 upgrade      passed
+  downgrade base                   passed; schema objects removed
+  re-upgrade                       passed
 ```
 
-PostgreSQL 16.16 was started with Podman using the committed image/init configuration. Both migration and application roles connected successfully; the application role is `NOBYPASSRLS`. The readiness endpoint returned `200` against the live database and was tested for `503` when unconfigured or unreachable.
+The 151 tests include 76 RLS tests as `dueboard_app`, 23 JWT tests with generated keys, 10 identity API tests, 9 schema-constraint tests, 8 audit/outbox tests, 6 seed tests, and the Phase 1 health/infrastructure tests.
 
-Known test warning: Starlette's `TestClient` emits a deprecation warning about `httpx` versus `httpx2`. It is third-party and does not fail the suite; HTTPX remains the configured client library for Phase 1.
+PostgreSQL 16.16 was started with Podman using the committed image/init configuration. `dueboard_app` is non-owner, `NOBYPASSRLS`, has no schema-create, delete, audit-update, or truncate privilege. The schema was also applied to a genuinely empty database and downgraded/re-upgraded successfully.
 
-CI: both the push and pull-request runs passed with current action majors (frontend 14s, backend 37s). The PR check is the merge gate.
+Known test warning: Starlette's `TestClient` emits a deprecation warning about `httpx` versus `httpx2`. It is third-party and does not fail the suite.
 
 Update this table and the CI row only with observed command output or CI run links.

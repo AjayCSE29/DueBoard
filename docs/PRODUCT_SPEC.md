@@ -1,6 +1,6 @@
 # DueBoard — Product Specification
 
-**Version:** 0.1 (Phase 0)
+**Version:** 0.2 (Phase 2)
 **Status:** Approved planning baseline; no application behavior is implemented yet.
 **Source of truth for scope:** this document and [`ROADMAP.md`](ROADMAP.md).
 
@@ -127,8 +127,8 @@ Requirement IDs are stable and referenced by the roadmap and tests. Priority: **
 | FR-STU-02 | P0 | Store optional contact data with validation; never expose it unnecessarily. |
 | FR-FEE-01 | P0 | Define a recurring fee structure per student: amount in integer paise, cadence, due day, start date, active flag. |
 | FR-FEE-02 | P0 | Materialize fee obligations with period, amount, due date, and status. |
-| FR-FEE-03 | P0 | Support obligation statuses `pending`, `partially_paid`, `paid`, `waived`, `cancelled`. |
-| FR-FEE-04 | P0 | Show outstanding, collected, and overdue totals derived deterministically from confirmed allocations. |
+| FR-FEE-03 | P0 | Persist obligation lifecycle `active`, `waived`, `cancelled`; derive settlement `pending`, `partially_paid`, `paid` from posted allocations via the `fee_obligation_balances` view. |
+| FR-FEE-04 | P0 | Show outstanding, collected, and overdue totals derived deterministically from posted allocations; never store a duplicate settlement status. |
 | FR-FEE-05 | P0 | Allow an authorized user to waive or cancel an obligation with an audit record. |
 | FR-IMP-01 | P1 | Preview and commit a student/fee CSV import with validation and duplicate handling. |
 | FR-IMP-02 | P1 | Optionally use AI intake for genuinely unstructured text, always behind preview and human confirmation. |

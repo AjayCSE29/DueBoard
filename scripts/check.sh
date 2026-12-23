@@ -23,15 +23,16 @@ uv run python - <<'PY'
 from app.core.config import get_settings
 
 settings = get_settings()
-if not settings.migration_database_url:
+if not settings.migration_database_url or not settings.database_url:
     raise SystemExit(
-        "ERROR: MIGRATION_DATABASE_URL is not configured. "
-        "Start PostgreSQL (docker compose up -d postgres or equivalent) and set it in .env."
+        "ERROR: DATABASE_URL and MIGRATION_DATABASE_URL must both be configured. "
+        "Start PostgreSQL (docker compose up -d postgres or equivalent) and set them in .env."
     )
 PY
 
 echo "==> Backend: Alembic upgrade"
 uv run alembic upgrade head
+uv run alembic check
 uv run alembic current
 
 echo "==> Backend: Ruff format check"
@@ -66,4 +67,4 @@ echo "==> Frontend: production build"
 npm run build
 
 echo
-echo "All Phase 1 checks passed."
+echo "All checks passed."

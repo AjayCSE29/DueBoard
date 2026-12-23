@@ -1,7 +1,7 @@
 # DueBoard — Security and Privacy
 
-**Version:** 0.1 (Phase 0)
-**Status:** Security requirements and target controls. No control is implemented until its roadmap phase is complete and tested.
+**Version:** 0.2 (Phase 2)
+**Status:** Authentication, workspace authorization, RLS, tenant-aware constraints, append-only audit permissions, and context-safety helpers are implemented and tested against PostgreSQL 16. Live Supabase JWKS verification has not been performed because no project was configured. Financial workflows and uploads remain later phases.
 
 ## 1. Security objectives
 
@@ -28,11 +28,11 @@
 
 ## 3. Trust boundaries and actors
 
-- **Anonymous visitor:** may access the public landing page and synthetic demo.
+- **Anonymous visitor:** may access the public landing page. The public demo workflow is not enabled in Phase 2; demo rows are hidden from ordinary app-role access.
 - **Authenticated user:** verified via Supabase Auth; authorized only through workspace membership.
 - **Workspace member roles:** owner, admin, tutor, viewer, capability-checked server-side.
 - **API service:** trusted to enforce authorization; holds DB and provider credentials.
-- **Worker:** trusted for outbox processing with a narrow DB role.
+- **Worker (future):** will process the outbox with a narrow DB role; no worker runs in Phase 2.
 - **External providers:** Supabase, DeepSeek, hosting platforms; untrusted for correctness and availability.
 - **Hostile input:** CSV cells, filenames, free text, model output, JWTs from unknown issuers.
 
@@ -50,39 +50,55 @@
 | Supply chain | Malicious dependency | Pinned lockfiles, reviewed additions, CI audit, minimal dependencies | 1, 8 |
 | Data loss | Accidental delete, failed migration | Backups, append-only finance, tested restore, reversible migrations | 2, 8–9 |
 
-## 5. Authentication
+## 5. Authentication (implemented)
 
-- Supabase Auth is the identity provider. The frontend signs in with Supabase JS and sends the access token as `Authorization: Bearer <token>` to the API.
-- The API verifies tokens **server-side**:
-  - signature against Supabase JWKS (cached with refresh);
-  - `iss` equals the configured project issuer;
-  - `aud` equals the configured audience (`authenticated`);
-  - `exp`/`nbf` with small clock skew;
-  - algorithm allow-list (asymmetric algorithms only, e.g. ES256/RS256 as published);
-  - reject `alg: none`, symmetric confusion, unknown `kid`.
-- Do not decode-and-trust. Do not trust client-supplied `user_id`, email, or role claims beyond the verified `sub`.
-- The service-role key is never used to authenticate users.
+- Supabase Auth is the identity provider. The frontend sends the access token as `Authorization: Bearer <token>`; the backend never trusts client-supplied user or role claims.
+- The API verifies tokens server-side with PyJWT + `cryptography`:
+  - signature against the project JWKS, cached with a bounded TTL and refresh lock;
+  - `iss` derived from `SUPABASE_URL` (`/auth/v1`) and validated if explicitly configured;
+  - `aud` equals `SUPABASE_JWT_AUDIENCE` (`authenticated`);
+  - required `exp`, `iat`, `sub`, `iss`, `aud`; `nbf` verified when present; small clock skew;
+  - algorithm allow-list **ES256 and RS256 only**;
+  - `kid` required; unknown keys trigger at most one bounded JWKS refresh;
+  - `sub` must parse as a UUID.
+- Rejected: `alg: none`, HS256, unsupported algorithms, malformed tokens, wrong issuer/audience, expired/not-yet-valid tokens, invalid signatures, missing/invalid subjects, and unknown keys.
+- Token failures return `401 unauthorized`. JWKS timeout/malformed/unavailable responses return `503 auth_unavailable` without provider details. Endpoints receive only `AuthenticatedUser(user_id)`.
+- JWKS requests use a bounded timeout, do not follow redirects, and never target an origin other than the configured project.
+- The service-role key is never used to authenticate users or authorize workspace requests.
+- No live Supabase project was available. The verifier is covered by generated ES256/RS256 keys and a mocked JWKS; live verification remains an explicit gap.
 
-## 6. Authorization and tenant isolation
+## 6. Authorization and tenant isolation (implemented)
 
-- Every request resolves the user from the verified token, then loads **workspace membership from the database**.
-- Workspace IDs in paths are treated as requests and validated against membership. Workspace IDs in headers/bodies do not grant access.
-- Capability checks are explicit per endpoint (`viewer` cannot confirm; `tutor` can reconcile; only `owner` manages members).
+- Every request resolves the verified user, then loads workspace membership from PostgreSQL. Path workspace IDs are validated; header/body workspace IDs never grant access.
+- Role capability matrix: owner/admin manage the workspace and members; owner/admin/tutor manage students, fees, imports, reconciliation, and reminders; viewer is read-only. Only SQL policies may grant owner membership escalation.
 - API authorization is authoritative. RLS is defense in depth.
-- Request transactions run as `dueboard_app` (`NOBYPASSRLS`) with `SET LOCAL app.current_user_id` and `app.current_workspace_id`; RLS policies enforce the same predicate.
-- Worker and migration roles are separate and least-privilege.
-- Isolation tests cover read, write, confirm, import, export, and file access across two workspaces.
+- Request transactions run as `dueboard_app` (non-owner, `NOBYPASSRLS`) with transaction-local `app.current_user_id` and `app.current_workspace_id`. Pooled connections cannot retain context.
+- All 16 business tables have RLS and workspace-aware policies. Missing/invalid context returns no rows.
+- Composite foreign keys prevent cross-workspace parent links. Triggers prevent changing `workspace_id` or immutable workspace identity fields.
+- Membership recursion is avoided with a self-membership policy and minimal `SECURITY DEFINER` helpers with fixed `search_path`, no dynamic SQL, and app-only execution.
+- Demo workspaces are excluded from every membership/role helper and from the self-membership policy. Demo rows are not reachable through ordinary tenant membership or a client-supplied workspace ID.
+- `audit_events` is append-only for the runtime role: SELECT/INSERT only, no UPDATE/DELETE/TRUNCATE privileges and no update/delete policies.
+- Migrations use `dueboard_migrator`; seed/reset also runs as the maintenance role. The service-role key is not used for request-scoped authorization.
+- Isolation tests use the actual `dueboard_app` role and cover read, insert, update, delete, context reuse, demo hiding, and all tenant tables.
 
 ## 7. Financial safety controls
 
+**Implemented schema controls (Phase 2):**
+
+- Unique allocation per transaction; unique receipt per allocation and receipt number per workspace.
+- Composite foreign keys keep allocations, receipts, candidates, obligations, and reminders inside one workspace.
+- Obligation settlement is derived from posted allocations; no stored settlement status can drift.
+- Audit events are append-only for the runtime role; sequence allocation is advisory-locked per workspace.
+- No financial mutation endpoint exists yet. Candidate/workflow suggestions cannot mutate state because those workflows are not implemented.
+
+**Required in later phases:**
+
 - Only authorized humans confirm or reject reconciliation candidates.
-- Confirmation is atomic: allocation + obligation update + audit + outbox in one transaction.
-- Unique allocation per transaction; over-allocation prevented with row locks and derived sums.
-- Idempotency keys on confirmations and import commits; duplicate requests return the original outcome.
-- Suggestion generation cannot mutate financial state.
-- Receipts only from confirmed allocations; corrections append new records.
-- No endpoint accepts a client-computed balance or status as authoritative.
-- Reversals are new records and audited.
+- Confirmation atomicity: allocation + obligation state + audit + outbox in one transaction.
+- Row-locked over-allocation checks.
+- Idempotency keys on confirmation and import commit endpoints.
+- Receipts only from confirmed allocations; reversals append audit records.
+- No endpoint accepts a client-computed balance or status.
 
 ## 8. Secrets management
 
@@ -167,13 +183,22 @@
 14. AI malformed output and provider outage do not block manual flows.
 15. Demo workspace cannot access or alter real tenant data.
 
+### Phase 2 coverage
+
+- **Passing now:** 1–4, 13 for tested error/log paths, and 15. RLS tests cover every business table, context reuse, audit append-only behavior, and demo hiding.
+- **Deferred with their features:** 5–12 and 14. No reconciliation, confirmation, import, export, upload, AI, or reminder workflow exists yet, so those tests cannot be honestly claimed.
+- **Partial:** test 2 covers every existing identity route and all tenant tables at the database layer; future financial routes must be added to the same matrix.
+
 ## 16. Known gaps and deferred work
 
-- No WAF or dedicated DDoS protection beyond platform defaults in the MVP.
-- No MFA enforcement beyond what Supabase Auth provides and is configured to require.
-- No formal penetration test is claimed; document any manual review performed.
+- **Live Supabase JWKS verification was not performed.** No live project/credentials existed. Verification is tested with generated keys and mocked JWKS only.
+- A Supabase project using only legacy HS256 signing cannot use this JWKS-only path; enable asymmetric signing before production.
+- No member-management endpoint exists in Phase 2; membership read policy and DB role rules are implemented, but invitation/removal workflows are deferred.
+- No rate limiting, WAF, or application-level quotas are implemented yet; platform defaults only.
+- No MFA enforcement beyond what Supabase Auth is configured to require.
+- No formal penetration test is claimed.
 - PQC audit checkpoints are a Phase 10 experiment and do not make the application “quantum-safe.”
 - Backup/restore and retention policies must be implemented and tested before real production data.
-- Rate limiting may initially rely on platform capabilities; application-level limits are added where platform controls are insufficient.
+- `anon`/`authenticated` revocation is conditional on those roles existing; local verification had no such roles.
 
 Do not claim a control exists until it is implemented and its test is observed passing.

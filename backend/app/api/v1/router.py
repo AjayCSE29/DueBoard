@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
-# Domain routers are added here in later phases. Keeping the versioned router
-# in place prevents product routes from being mounted at an unversioned path.
+from app.api.v1.identity import router as identity_router
+
 api_router = APIRouter()
+api_router.include_router(identity_router)
