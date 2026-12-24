@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.auth.types import AuthenticatedUser
@@ -10,6 +10,7 @@ from app.core.errors import AppError
 from app.domain.audit.service import record_audit_event
 from app.domain.enums import ActorType, Capability
 from app.domain.fees.models import FeeObligation
+from app.domain.fees.obligation_locking import lock_fee_obligation
 from app.domain.identity.capabilities import require_capability
 
 MAX_REASON_LENGTH = 1000
@@ -22,26 +23,6 @@ def _clean_reason(reason: str) -> str:
     if len(cleaned) > MAX_REASON_LENGTH:
         raise AppError(422, "validation_error", "The reason is too long.")
     return cleaned
-
-
-def _obligation_for_update(
-    session: Session,
-    workspace_id: uuid.UUID,
-    obligation_id: uuid.UUID,
-) -> FeeObligation:
-    # Future payment posting must lock this same obligation row before
-    # re-checking lifecycle state and inserting posted allocations.
-    obligation = session.scalar(
-        select(FeeObligation)
-        .where(
-            FeeObligation.workspace_id == workspace_id,
-            FeeObligation.id == obligation_id,
-        )
-        .with_for_update()
-    )
-    if obligation is None:
-        raise AppError(404, "fee_obligation_not_found", "The fee obligation was not found.")
-    return obligation
 
 
 def _paid_paise(
@@ -89,7 +70,7 @@ def waive_fee_obligation(
     require_capability(actor_role, Capability.MANAGE_FEES)
     cleaned_reason = _clean_reason(reason)
 
-    obligation = _obligation_for_update(session, workspace_id, obligation_id)
+    obligation = lock_fee_obligation(session, workspace_id, obligation_id)
     if obligation.lifecycle_status == "waived":
         return obligation
     if obligation.lifecycle_status == "cancelled":
@@ -144,7 +125,7 @@ def cancel_fee_obligation(
     require_capability(actor_role, Capability.MANAGE_FEES)
     cleaned_reason = _clean_reason(reason)
 
-    obligation = _obligation_for_update(session, workspace_id, obligation_id)
+    obligation = lock_fee_obligation(session, workspace_id, obligation_id)
     if obligation.lifecycle_status == "cancelled":
         return obligation
     if obligation.lifecycle_status == "waived":

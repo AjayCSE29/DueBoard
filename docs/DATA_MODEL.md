@@ -1,7 +1,7 @@
 # DueBoard — Data Model
 
-**Version:** 0.7 (Phase 4G implemented)
-**Status:** Implemented by Alembic revisions through `0005_demo_session_hardening` and verified against PostgreSQL 16. Settlement is derived; see ADR 0013. RLS and composite tenant foreign keys are in place. Phases 4C–4G use the existing fee schema without a new migration.
+**Version:** 0.8 (Phase 4H implemented)
+**Status:** Implemented by Alembic revisions through `0005_demo_session_hardening` and verified against PostgreSQL 16. Settlement is derived; see ADR 0013. RLS and composite tenant foreign keys are in place. Phases 4C–4H use the existing fee schema without a new migration.
 
 ## 1. Conventions
 
@@ -287,6 +287,26 @@ Rules:
 - A transaction whose amount exceeds the obligation's remaining balance is rejected for that candidate; it cannot overpay in the MVP.
 - Reversal appends a new audit record and sets allocation status; it does not delete the allocation or rewrite receipt history.
 - Confirmation lock ordering: transaction row → obligation row → insert allocation → update statuses → audit → outbox.
+
+### 3.9.1 Manual payment recording
+
+Phase 4H records an observed manual payment as:
+
+- one `ImportedTransaction` with `origin = 'manual'`, `import_id = NULL`, `source_row_number = NULL`, `dedupe_fingerprint = NULL`, `created_by =` the authenticated user, `direction = 'credit'`, `status = 'confirmed'`, the requested `amount_paise`/`txn_date`, and optional trimmed `reference`;
+- one `PaymentAllocation` with the new transaction, the locked obligation, the full transaction amount, `confirmed_by =` the authenticated user, `confirmed_at` from PostgreSQL `clock_timestamp()`, `status = 'posted'`, and the request's `idempotency_key`.
+
+No `StatementImport` or bank fingerprint is fabricated. The record is manual and is never represented as bank-verified or statement-matched.
+
+Rules:
+
+- The obligation row is locked with `SELECT ... FOR UPDATE` and workspace ID in the query before reading `fee_obligation_balances`.
+- Only `lifecycle_status = 'active'` obligations may receive payments; waived/cancelled obligations are rejected.
+- `outstanding_paise` from `fee_obligation_balances` is authoritative. A partial or exact-balance payment is allowed; an amount exceeding outstanding is rejected. Fully paid obligations are rejected.
+- One transaction is allocated in full to one obligation; splitting across obligations is deferred under ADR 0007.
+- The `Idempotency-Key` header (8–128 characters) is stored on the allocation and in `idempotency_keys`. Same key/endpoint/request replays the stored response; changed payload or endpoint conflicts; different workspaces are independent. Expired rows are never recycled into a new financial event.
+- One `payment.manual_recorded` audit event and one outbox event are written in the same transaction with transaction/allocation/obligation IDs, `origin = manual`, and integer amount only. Reference text and student PII are not included.
+- The idempotency record, transaction, allocation, audit event, and outbox event commit or roll back together.
+- Future statement-confirmation and allocation services must take the same obligation row lock before posting allocations.
 
 ### 3.10 `receipts`
 
